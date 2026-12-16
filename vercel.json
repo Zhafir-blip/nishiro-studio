@@ -6,11 +6,11 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://CHANGE_TO_YOUR_BACKEND_URL/api/$1"
+      "destination": "/api/index"
     },
     {
       "source": "/storage/(.*)",
-      "destination": "https://CHANGE_TO_YOUR_BACKEND_URL/storage/$1"
+      "destination": "/api/index"
     }
   ]
 }

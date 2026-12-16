@@ -4,14 +4,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.14.0"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "vite",
     "start": "tsx server/index.ts",
     "server": "tsx server/index.ts",
     "dev:server": "tsx watch server/index.ts",
-    "build": "tsc -b && vite build",
+    "build:api": "esbuild server/app.ts --bundle --platform=node --format=esm --target=node24 --packages=external --outfile=api/index.mjs",
+    "build": "tsc -b && vite build && npm run build:api",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit"

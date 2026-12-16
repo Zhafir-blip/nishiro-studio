@@ -1,14 +1,23 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+export const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
 export const ROOT_DIR = path.resolve(__dirname, '..');
-export const SERVER_DATA_DIR = path.join(ROOT_DIR, 'server', 'data');
-export const STORAGE_DIR = path.join(ROOT_DIR, 'server', 'storage');
+export const SERVER_DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'nishiro-data')
+  : path.join(ROOT_DIR, 'server', 'data');
+export const STORAGE_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'nishiro-storage')
+  : path.join(ROOT_DIR, 'server', 'storage');
 export const ORDERS_STORAGE_DIR = path.join(STORAGE_DIR, 'orders');
 export const STILLS_STORAGE_DIR = path.join(STORAGE_DIR, 'stills');
 export const RENDERS_STORAGE_DIR = path.join(STORAGE_DIR, 'renders');

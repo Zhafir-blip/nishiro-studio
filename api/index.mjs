@@ -1,0 +1,2666 @@
+// server/app.ts
+import fs4 from "node:fs";
+import path5 from "node:path";
+import cookieParser from "cookie-parser";
+import cors from "cors";
+import express from "express";
+
+// server/config.ts
+import "dotenv/config";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path.dirname(__filename);
+var IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+var ROOT_DIR = path.resolve(__dirname, "..");
+var SERVER_DATA_DIR = IS_SERVERLESS ? path.join(os.tmpdir(), "nishiro-data") : path.join(ROOT_DIR, "server", "data");
+var STORAGE_DIR = IS_SERVERLESS ? path.join(os.tmpdir(), "nishiro-storage") : path.join(ROOT_DIR, "server", "storage");
+var ORDERS_STORAGE_DIR = path.join(STORAGE_DIR, "orders");
+var STILLS_STORAGE_DIR = path.join(STORAGE_DIR, "stills");
+var RENDERS_STORAGE_DIR = path.join(STORAGE_DIR, "renders");
+var TMP_STORAGE_DIR = path.join(STORAGE_DIR, "tmp");
+var REMOTION_BUNDLE_DIR = path.join(STORAGE_DIR, "remotion-bundle");
+var SAMPLES_DIR = path.join(ROOT_DIR, "public", "samples");
+var PREVIEWS_DIR = path.join(ROOT_DIR, "public", "previews");
+var DIST_DIR = path.join(ROOT_DIR, "dist");
+var LOCAL_WORKER_DIR = path.join(ROOT_DIR, "remotion-worker");
+var PORT = Number(process.env.PORT || 3001);
+var API_LOCAL_ORIGIN = `http://127.0.0.1:${PORT}`;
+var PUBLIC_API_ORIGIN = process.env.PUBLIC_API_ORIGIN || API_LOCAL_ORIGIN;
+var ENV_REMOTION_DIR = (process.env.REMOTION_PROJECT_DIR || "").trim();
+var REMOTION_PROJECT_DIR = ENV_REMOTION_DIR && fs.existsSync(ENV_REMOTION_DIR) ? ENV_REMOTION_DIR : fs.existsSync(LOCAL_WORKER_DIR) ? LOCAL_WORKER_DIR : ENV_REMOTION_DIR || "d:\\my_project\\tiktok-studio";
+var REMOTION_CLI_JS = path.join(
+  REMOTION_PROJECT_DIR,
+  "node_modules",
+  "@remotion",
+  "cli",
+  "remotion-cli.js"
+);
+var DEFAULT_FFMPEG = path.join(
+  process.env.LOCALAPPDATA || "",
+  "Programs",
+  "ffmpeg",
+  "bin",
+  "ffmpeg.exe"
+);
+var FFMPEG_BIN = process.env.FFMPEG_BIN || (DEFAULT_FFMPEG && fs.existsSync(DEFAULT_FFMPEG) ? DEFAULT_FFMPEG : "ffmpeg");
+var STATIC_QRIS_PAYLOAD = (process.env.STATIC_QRIS_PAYLOAD || "").trim();
+var PAYMENT_PROVIDER = process.env.PAYMENT_PROVIDER === "midtrans" && process.env.MIDTRANS_SERVER_KEY ? "midtrans" : STATIC_QRIS_PAYLOAD && process.env.PAYMENT_PROVIDER !== "sandbox" ? "qris_dynamic" : "sandbox";
+var ALLOW_SANDBOX_CONFIRM = process.env.ALLOW_SANDBOX_CONFIRM ? process.env.ALLOW_SANDBOX_CONFIRM === "true" : PAYMENT_PROVIDER === "sandbox";
+var RENDER_ENGINE = process.env.RENDER_ENGINE === "github_actions" ? "github_actions" : "local";
+var GITHUB_TOKEN = (process.env.GITHUB_TOKEN || "").trim();
+var GITHUB_REPO = (process.env.GITHUB_REPO || "").trim();
+var GITHUB_WORKFLOW_ID = (process.env.GITHUB_WORKFLOW_ID || "render-video.yml").trim();
+var GITHUB_REF = (process.env.GITHUB_REF || "main").trim();
+var RENDER_WEBHOOK_SECRET = (process.env.RENDER_WEBHOOK_SECRET || "").trim();
+var TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+var TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || "").trim();
+var MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || "";
+var MIDTRANS_IS_PRODUCTION = process.env.MIDTRANS_IS_PRODUCTION === "true";
+function ensureServerDirectories() {
+  [
+    SERVER_DATA_DIR,
+    STORAGE_DIR,
+    ORDERS_STORAGE_DIR,
+    STILLS_STORAGE_DIR,
+    RENDERS_STORAGE_DIR,
+    TMP_STORAGE_DIR
+  ].forEach((dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+  });
+}
+
+// server/db.ts
+import crypto from "node:crypto";
+import path2 from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// src/config/brand.ts
+var BRAND_CONFIG = {
+  name: "NISHIRO STUDIO",
+  systemLabel: "STUDIO OS 1.0",
+  tagline: "Toko Preset Motion Graphics TikTok & Browser Studio Editor",
+  whatsappNumber: "6281234567890",
+  whatsappDefaultMessage: "Halo Admin NISHIRO STUDIO, saya mau tanya soal preset motion graphics & render MP4.",
+  defaultRenderQuota: 3,
+  topUpQuotaAmount: 5,
+  topUpQuotaPrice: 5e3,
+  promoCode: "NISHIRO5K",
+  promoDiscount: 5e3,
+  retentionHours: 48
+};
+
+// src/data/catalog.ts
+var TEMPLATE_CATALOG = [
+  {
+    slug: "teh-hijau-edit",
+    code: "MOD-01",
+    remotionId: "TehHijauEdit",
+    name: "Teh Hijau Lyric Edit",
+    tagline: "Lirik kinetik kertas grid, polaroid stempel printer, & penutup layar digicam.",
+    category: "lyric",
+    aspectLabel: "9:16 TikTok",
+    aspectRatio: "9:16",
+    width: 1080,
+    height: 1920,
+    fps: 60,
+    durationSec: 20,
+    totalFrames: 1200,
+    price: 15e3,
+    originalPrice: 25e3,
+    discountPercent: 40,
+    soldCount: 64,
+    defaultQuota: 3,
+    previewVideo: "/previews/teh-hijau-edit.mp4",
+    posterImage: "/previews/teh-hijau-edit.jpg",
+    defaultAudio: "/samples/audio/teh-hijau-20s.mp3",
+    defaultAudioTitle: "Teh Hijau \u2014 Acoustic Beat (20s)",
+    pills: ["3 Foto + Stiker AI", "Kuas Rapihin", "Custom Warna", "Ganti Lagu"],
+    hasStickerAI: true
+  },
+  {
+    slug: "sticker-beat-drop",
+    code: "MOD-02",
+    remotionId: "StickerBeatDrop",
+    name: "Sticker Beat Drop 4:5",
+    tagline: "Kalender tanggal lingkar, beat drop goyang, & 3 stiker die-cut anti-ribet.",
+    category: "sticker",
+    aspectLabel: "4:5 Feed",
+    aspectRatio: "4:5",
+    width: 1080,
+    height: 1350,
+    fps: 60,
+    durationSec: 19.1,
+    totalFrames: 1148,
+    price: 15e3,
+    originalPrice: 25e3,
+    discountPercent: 40,
+    soldCount: 53,
+    defaultQuota: 3,
+    previewVideo: "/previews/teh-hijau-edit.mp4",
+    posterImage: "/samples/teh-hijau/teh-hijau-2.jpg",
+    defaultAudio: "/samples/audio/teh-hijau-20s.mp3",
+    defaultAudioTitle: "Beat Drop Pantun \u2014 128 BPM (19s)",
+    pills: ["3 Stiker Die-Cut", "Kalender Custom", "Kuas Rapihin", "2K Master"],
+    hasStickerAI: true
+  },
+  {
+    slug: "rekap-tahun-dual",
+    code: "MOD-03",
+    remotionId: "RekapTahunDual",
+    name: "Rekap 2026 Dual Deck",
+    tagline: "Rekap akhir tahun auto-loop 6 foto unggulan dengan switch rasio 9:16 & 16:9.",
+    category: "recap",
+    aspectLabel: "Dual 9:16 & 16:9",
+    aspectRatio: "9:16",
+    dualAspect: true,
+    width: 1080,
+    height: 1920,
+    fps: 60,
+    durationSec: 26.6,
+    totalFrames: 1596,
+    price: 25e3,
+    originalPrice: 45e3,
+    discountPercent: 44,
+    soldCount: 19,
+    defaultQuota: 5,
+    previewVideo: "/previews/teh-hijau-edit.mp4",
+    posterImage: "/samples/generic/blossom-sky.jpg",
+    defaultAudio: "/samples/audio/dawn-piano-65s.mp3",
+    defaultAudioTitle: "Year Recap Anthem (26.6s)",
+    pills: ["Dual 9:16 & 16:9", "6 Slot Foto", "5 Kuota Awal", "Ganti Lagu"]
+  },
+  {
+    slug: "her-minimalist-sky",
+    code: "MOD-04",
+    remotionId: "HerMinimalistSky",
+    name: "Minimalist Sky (Versi Template)",
+    tagline: "6 babak sinematik langit fajar, bunga mekar, & kartu ucapan \u2014 versi template umum sedang disiapkan.",
+    category: "romantic",
+    aspectLabel: "9:16 TikTok",
+    aspectRatio: "9:16",
+    width: 1080,
+    height: 1920,
+    fps: 60,
+    durationSec: 65,
+    totalFrames: 3900,
+    price: 2e4,
+    originalPrice: 35e3,
+    discountPercent: 43,
+    soldCount: 0,
+    defaultQuota: 3,
+    previewVideo: "",
+    posterImage: "/samples/generic/blossom-sky.jpg",
+    defaultAudio: "/samples/audio/dawn-piano-65s.mp3",
+    defaultAudioTitle: "Dawn Piano Remix (65s)",
+    pills: ["Versi Template Baru", "10 Slot Foto", "60 FPS Native"],
+    comingSoon: true
+  },
+  {
+    slug: "her-wrapped-birthday",
+    code: "MOD-05",
+    remotionId: "HerWrappedBirthday",
+    name: "Wrapped Story (Versi Template)",
+    tagline: "Montase ala Wrapped: 12 slot foto, story bar, & now-playing finale \u2014 versi template umum sedang disiapkan.",
+    category: "romantic",
+    aspectLabel: "9:16 TikTok",
+    aspectRatio: "9:16",
+    width: 1080,
+    height: 1920,
+    fps: 60,
+    durationSec: 65,
+    totalFrames: 3900,
+    price: 2e4,
+    originalPrice: 35e3,
+    discountPercent: 43,
+    soldCount: 0,
+    defaultQuota: 3,
+    previewVideo: "",
+    posterImage: "/samples/teh-hijau/teh-hijau-3.jpg",
+    defaultAudio: "/samples/audio/dawn-piano-65s.mp3",
+    defaultAudioTitle: "Story Edit Mix (65s)",
+    pills: ["Versi Template Baru", "12 Slot Foto", "60 FPS Native"],
+    comingSoon: true
+  },
+  {
+    slug: "analog-35mm-reel",
+    code: "MOD-06",
+    remotionId: "Analog35mmReel",
+    name: "Analog 35mm Contact Sheet",
+    tagline: "Efek rol film 35mm, light leak organik, & stempel tanggal kamera retro.",
+    category: "recap",
+    aspectLabel: "3:4 Portrait",
+    aspectRatio: "4:5",
+    width: 1080,
+    height: 1350,
+    fps: 60,
+    durationSec: 16,
+    totalFrames: 960,
+    price: 2e4,
+    originalPrice: 35e3,
+    discountPercent: 43,
+    soldCount: 0,
+    defaultQuota: 3,
+    previewVideo: "",
+    posterImage: "/samples/generic/blossom-sky.jpg",
+    defaultAudio: "",
+    defaultAudioTitle: "Segera Hadir",
+    pills: ["9 Slot Foto", "2 Style Kamera", "Segera Rilis"],
+    comingSoon: true
+  }
+];
+function getOfferBySlug(slug) {
+  return TEMPLATE_CATALOG.find((item) => item.slug === slug);
+}
+
+// src/data/schemas.ts
+var BASE_TABS = [
+  { id: "media", code: "01", label: "FOTO & STIKER", color: "blue" },
+  { id: "text", code: "02", label: "TEKS & WARNA", color: "ochre" },
+  { id: "audio", code: "03", label: "AUDIO & EXPORT", color: "mint" }
+];
+var STANDARD_EXPORT_PRESETS = [
+  {
+    id: "1080p60",
+    label: "Full HD TikTok",
+    resolution: "1080 \xD7 1920",
+    fpsLabel: "60 FPS \xB7 High Bitrate",
+    badge: "REKOMENDASI"
+  },
+  {
+    id: "2k60",
+    label: "2K Master Studio",
+    resolution: "1440 \xD7 2560",
+    fpsLabel: "60 FPS \xB7 Ultra Crisp",
+    badge: "PRO"
+  },
+  {
+    id: "draft540",
+    label: "Fast Draft 540p",
+    resolution: "540 \xD7 960",
+    fpsLabel: "60 FPS \xB7 Render Kilat",
+    badge: "HEMAT WAKTU"
+  }
+];
+var TEMPLATE_SCHEMAS = {
+  "her-minimalist-sky": {
+    slug: "her-minimalist-sky",
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "blossomCover", label: "Cover Lukisan / Pembuka", hint: "Muncul di babak 1 sebelum foto utama", supportsCrop: true, defaultCrop: "center" },
+      { key: "p01", label: "Foto 01 \u2014 Langit Bintang", hint: "Babak 5 pencarian malam", supportsCrop: true, defaultCrop: "center" },
+      { key: "p02", label: "Foto 02 \u2014 Galeri Kiri", hint: "Babak 3 kolase minimalis", supportsCrop: true, defaultCrop: "top" },
+      { key: "p03", label: "Foto 03 \u2014 Galeri Tengah", hint: "Babak 3 fokus utama", supportsCrop: true, defaultCrop: "top" },
+      { key: "p04", label: "Foto 04 \u2014 Galeri Kanan", hint: "Babak 3 bingkai akhir", supportsCrop: true, defaultCrop: "center" },
+      { key: "p05", label: "Foto 05 \u2014 Detak Malam A", hint: "Babak 4 midnight heartbeat", supportsCrop: true, defaultCrop: "top" },
+      { key: "p06", label: "Foto 06 \u2014 Detak Malam B", hint: "Babak 4 pasangan bingkai", supportsCrop: true, defaultCrop: "top" },
+      { key: "p07", label: "Foto 07 \u2014 Potret Iris Pembuka", hint: "Muncul pas transisi bunga babak 1", supportsCrop: true, defaultCrop: "top" },
+      { key: "p08", label: "Foto 08 \u2014 Misty Calm", hint: "Babak 2 kartu 3D kabut fajar", supportsCrop: true, defaultCrop: "top" },
+      { key: "p09", label: "Foto 09 \u2014 Grand Finale", hint: "Klimaks bunga mekar babak 6", supportsCrop: true, defaultCrop: "top" }
+    ],
+    textFields: [
+      { key: "recipientName", label: "Nama Penerima / Judul Utama", placeholder: "Contoh: Nama Pasangan", type: "text", maxLength: 36, group: "Identitas Video" },
+      { key: "birthdayDate", label: "Tanggal Spesial / Label", placeholder: "Contoh: 01 JANUARI 2027", type: "text", maxLength: 32, group: "Identitas Video" },
+      { key: "closingMessage", label: "Pesan Kartu Ucapan Finale", placeholder: "Tulis pesan penutup untuk babak terakhir...", type: "textarea", maxLength: 280, group: "Kartu Ucapan Akhir" }
+    ],
+    scenes: [
+      { id: "s1", code: "01", label: "Opening Dawn", timeSec: 0, description: "Kartu musik melayang + ranting bunga mekar" },
+      { id: "s2", code: "02", label: "Misty Calm", timeSec: 7, description: "Kartu 3D kabut fajar & tipografi roman" },
+      { id: "s3", code: "03", label: "Blink Gallery", timeSec: 13.2, description: "Transisi kedip mata + galeri 3 bingkai" },
+      { id: "s4", code: "04", label: "Midnight ECG", timeSec: 26.8, description: "Langit malam berbintang + garis detak jantung" },
+      { id: "s5", code: "05", label: "Starlit Dawn", timeSec: 39.8, description: "Cahaya fajar terbit menuju puncak" },
+      { id: "s6", code: "06", label: "Grand Finale", timeSec: 51, description: "Judul italic, bunga mekar penuh & kartu ucapan" }
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        blossomCover: "/samples/generic/blossom-sky.jpg",
+        p01: "/samples/teh-hijau/teh-hijau-1.jpg",
+        p02: "/samples/teh-hijau/teh-hijau-2.jpg",
+        p03: "/samples/teh-hijau/teh-hijau-3.jpg",
+        p04: "/samples/generic/blossom-sky.jpg",
+        p05: "/samples/teh-hijau/teh-hijau-1.jpg",
+        p06: "/samples/teh-hijau/teh-hijau-2.jpg",
+        p07: "/samples/teh-hijau/teh-hijau-3.jpg",
+        p08: "/samples/generic/blossom-sky.jpg",
+        p09: "/samples/teh-hijau/teh-hijau-1.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        recipientName: "Nama Pasangan",
+        birthdayDate: "01 JANUARI 2027",
+        closingMessage: "Terima kasih sudah menjadi bagian paling hangat dalam cerita tahun ini. Semoga semua langkah baik selalu menyertai ke depan."
+      },
+      colors: {},
+      audioUrl: "/samples/audio/dawn-piano-65s.mp3",
+      audioFileName: "dawn-piano-65s.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: "9:16",
+      stickerMode: "diecut",
+      stickerFraming: "upper",
+      calendarDay: 1
+    }
+  },
+  "her-wrapped-birthday": {
+    slug: "her-wrapped-birthday",
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "photo01", label: "Foto 01 \u2014 Cover Utama", hint: "Muncul di pembuka & finale", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo02", label: "Foto 02 \u2014 Kartu Statistik", hint: "Babak Wrapped Now Playing", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo03", label: "Foto 03 \u2014 Montase 1", hint: "Montase cepat beat awal", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo04", label: "Foto 04 \u2014 Montase 2", hint: "Montase cepat beat awal", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo05", label: "Foto 05 \u2014 Kolase Grid A", hint: "Grid cerita bagian tengah", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo06", label: "Foto 06 \u2014 Kolase Grid B", hint: "Muncul di Part 1 & Part 2", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo07", label: "Foto 07 \u2014 Polaroid A", hint: "Frame polaroid miring", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo08", label: "Foto 08 \u2014 Polaroid B", hint: "Frame polaroid & finale", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo09", label: "Foto 09 \u2014 Flash Cut A", hint: "Transisi beat cepat", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo10", label: "Foto 10 \u2014 Spotlight", hint: "Babak Now Playing", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo11", label: "Foto 11 \u2014 Memory Lane", hint: "Babak menuju penutup", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo12", label: "Foto 12 \u2014 Penutup Film", hint: "Muncul saat fade akhir", supportsCrop: true, defaultCrop: "top" }
+    ],
+    textFields: [
+      { key: "recipientName", label: "Nama Utama / Top Artist", placeholder: "Contoh: Nama Pasangan", type: "text", maxLength: 36, group: "Profil Wrapped" },
+      { key: "birthdayDate", label: "Tanggal / Edisi Tahun", placeholder: "Contoh: 01 JANUARI 2027", type: "text", maxLength: 32, group: "Profil Wrapped" },
+      { key: "closingMessage", label: "Catatan Penutup Film", placeholder: "Tulis surat pendek untuk akhir video...", type: "textarea", maxLength: 280, group: "Penutup" }
+    ],
+    scenes: [
+      { id: "w1", code: "01", label: "Wrapped Intro", timeSec: 0, description: "Story bar + statistik pembuka ala Wrapped" },
+      { id: "w2", code: "02", label: "Fast Montage", timeSec: 13.5, description: "Potongan foto cepat mengikuti tempo lagu" },
+      { id: "w3", code: "03", label: "Now Playing", timeSec: 26.8, description: "Pemutar musik interaktif + lirik berjalan" },
+      { id: "w4", code: "04", label: "Floral Memory", timeSec: 41, description: "Bingkai bunga dan kilas balik foto" },
+      { id: "w5", code: "05", label: "Movie Ending", timeSec: 54, description: "Kartu ucapan panjang + fade-to-black sinematik" }
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo01: "/samples/teh-hijau/teh-hijau-1.jpg",
+        photo02: "/samples/teh-hijau/teh-hijau-2.jpg",
+        photo03: "/samples/teh-hijau/teh-hijau-3.jpg",
+        photo04: "/samples/generic/blossom-sky.jpg",
+        photo05: "/samples/teh-hijau/teh-hijau-1.jpg",
+        photo06: "/samples/teh-hijau/teh-hijau-2.jpg",
+        photo07: "/samples/teh-hijau/teh-hijau-3.jpg",
+        photo08: "/samples/generic/blossom-sky.jpg",
+        photo09: "/samples/teh-hijau/teh-hijau-1.jpg",
+        photo10: "/samples/teh-hijau/teh-hijau-2.jpg",
+        photo11: "/samples/teh-hijau/teh-hijau-3.jpg",
+        photo12: "/samples/generic/blossom-sky.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        recipientName: "Nama Pasangan",
+        birthdayDate: "01 JANUARI 2027",
+        closingMessage: "Terima kasih sudah jadi tokoh utama paling hangat sepanjang tahun ini. Selamat merayakan babak berikutnya."
+      },
+      colors: {},
+      audioUrl: "/samples/audio/dawn-piano-65s.mp3",
+      audioFileName: "dawn-piano-65s.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: "9:16",
+      stickerMode: "diecut",
+      stickerFraming: "upper",
+      calendarDay: 1
+    }
+  },
+  "teh-hijau-edit": {
+    slug: "teh-hijau-edit",
+    tabs: BASE_TABS,
+    supportsStickerMode: true,
+    mediaSlots: [
+      { key: "photo1", label: "Slot 01 \u2014 Polaroid Kiri", hint: "Muncul di scene Dual Polaroid & Kolase", supportsStickerAI: true, supportsCrop: true, defaultCrop: "center" },
+      { key: "photo2", label: "Slot 02 \u2014 Printer Slot & Polaroid Kanan", hint: "Keluar dari slot printer + kolase utama", supportsStickerAI: true, supportsCrop: true, defaultCrop: "center" },
+      { key: "photo3", label: "Slot 03 \u2014 Layar Digicam Penutup", hint: "Tampil di viewfinder kamera silver outro", supportsStickerAI: true, supportsCrop: true, defaultCrop: "center" }
+    ],
+    textFields: [
+      { key: "songTitle", label: "Judul Lagu / Stiker Header", placeholder: "Contoh: TEH HIJAU \u2014 TULUS", type: "text", maxLength: 40, group: "Teks Lirik & Stiker" },
+      { key: "watermarkTag", label: "Tag Akun / Watermark Kamera", placeholder: "Contoh: @studio.kamu", type: "text", maxLength: 28, group: "Teks Lirik & Stiker" },
+      { key: "lyricHook", label: "Lirik Drop Utama", placeholder: "Contoh: MUNGKIN!", type: "text", maxLength: 24, group: "Teks Lirik & Stiker" }
+    ],
+    colorFields: [
+      { key: "matchaColor", label: "Warna Aksen Utama", swatches: ["#6A9E5B", "#FF4D00", "#2E6BE6", "#D99B16", "#18191B"] },
+      { key: "creamBg", label: "Warna Kertas Grid", swatches: ["#FAF6EE", "#F4F4F0", "#FFF3D6", "#EBF3EA"] },
+      { key: "stampColor", label: "Warna Stempel & Badge", swatches: ["#E04F3E", "#FF4D00", "#1D39C4", "#0F766E"] }
+    ],
+    scenes: [
+      { id: "t1", code: "01", label: "Kaca Pembesar", timeSec: 0, description: "Ilustrasi gelas matcha + kaca pembesar" },
+      { id: "t2", code: "02", label: "Roda Siklus", timeSec: 4.3, description: "Roda siklus berputar + stiker daun teh" },
+      { id: "t3", code: "03", label: "Drop Mungkin!", timeSec: 9, description: "Sunburst drop + teks outline tebal" },
+      { id: "t4", code: "04", label: "Dual Polaroid", timeSec: 10.6, description: "Dua polaroid berstempel goyang" },
+      { id: "t5", code: "05", label: "Printer Slot", timeSec: 13, description: "Foto keluar dari mesin printer instan" },
+      { id: "t6", code: "06", label: "Kolase 3 Foto", timeSec: 15.4, description: "Kolase 3 foto + stiker hati gembok" },
+      { id: "t7", code: "07", label: "Digicam Outro", timeSec: 18.4, description: "Frame kamera digital perak 2000-an" }
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo1: "/samples/teh-hijau/teh-hijau-1.jpg",
+        photo2: "/samples/teh-hijau/teh-hijau-2.jpg",
+        photo3: "/samples/teh-hijau/teh-hijau-3.jpg"
+      },
+      crops: { photo1: "center", photo2: "center", photo3: "center" },
+      stickerMasks: {},
+      texts: {
+        songTitle: "TEH HIJAU \u2014 TULUS",
+        watermarkTag: "@nishiro.studio",
+        lyricHook: "MUNGKIN!"
+      },
+      colors: {
+        matchaColor: "#6A9E5B",
+        creamBg: "#FAF6EE",
+        stampColor: "#E04F3E"
+      },
+      audioUrl: "/samples/audio/teh-hijau-20s.mp3",
+      audioFileName: "teh-hijau-20s.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: "9:16",
+      stickerMode: "diecut",
+      stickerFraming: "upper",
+      calendarDay: 12
+    }
+  },
+  "sticker-beat-drop": {
+    slug: "sticker-beat-drop",
+    tabs: BASE_TABS,
+    supportsStickerMode: true,
+    supportsCalendarDate: true,
+    mediaSlots: [
+      { key: "sticker1", label: "Stiker 01 \u2014 Foto Pantun Awal", hint: "Otomatis dipotong outline putih", supportsStickerAI: true, supportsCrop: true, defaultCrop: "top" },
+      { key: "sticker2", label: "Stiker 02 \u2014 Foto Printer Drop", hint: "Keluar dari slot saat beat masuk", supportsStickerAI: true, supportsCrop: true, defaultCrop: "top" },
+      { key: "sticker3", label: "Stiker 03 \u2014 Foto Digicam", hint: "Kolase akhir di layar kamera", supportsStickerAI: true, supportsCrop: true, defaultCrop: "center" }
+    ],
+    textFields: [
+      { key: "monthLabel", label: "Bulan Kalender", placeholder: "Contoh: DESEMBER", type: "text", maxLength: 18, group: "Scene Kalender" },
+      { key: "hookText", label: "Kata Klimaks Beat Drop", placeholder: "Contoh: DATANG!", type: "text", maxLength: 20, group: "Beat Drop" },
+      { key: "stampText", label: "Teks Stempel", placeholder: "Contoh: LAGI", type: "text", maxLength: 12, group: "Beat Drop" },
+      { key: "cameraTag", label: "Label Kamera", placeholder: "Contoh: DSC_0001", type: "text", maxLength: 18, group: "Outro Digicam" }
+    ],
+    colorFields: [
+      { key: "sunburstColor", label: "Warna Sunburst Beat", swatches: ["#FFD426", "#FF4D00", "#A3E635", "#60A5FA"] }
+    ],
+    scenes: [
+      { id: "b1", code: "01", label: "Sumur & Bebek", timeSec: 0, description: "Ilustrasi vektor pembuka" },
+      { id: "b2", code: "02", label: "Kalender", timeSec: 6, description: "Lingkari tanggal pilihanmu" },
+      { id: "b3", code: "03", label: "Beat Drop", timeSec: 9.5, description: "Stiker die-cut goyang mengikuti beat" },
+      { id: "b4", code: "04", label: "Digicam Finale", timeSec: 15, description: "Tutup dengan frame kamera retro" }
+    ],
+    renderPresets: [
+      { id: "1080x1350", label: "4:5 Feed HD", resolution: "1080 \xD7 1350", fpsLabel: "60 FPS", badge: "REKOMENDASI" },
+      { id: "1440x1800", label: "4:5 2K Master", resolution: "1440 \xD7 1800", fpsLabel: "60 FPS", badge: "PRO" },
+      { id: "draft540", label: "Fast Draft 540p", resolution: "540 \xD7 675", fpsLabel: "30 FPS \xB7 Kilat", badge: "KILAT" }
+    ],
+    defaults: {
+      media: {
+        sticker1: "/samples/teh-hijau/teh-hijau-1.jpg",
+        sticker2: "/samples/teh-hijau/teh-hijau-2.jpg",
+        sticker3: "/samples/teh-hijau/teh-hijau-3.jpg"
+      },
+      crops: { sticker1: "top", sticker2: "top", sticker3: "center" },
+      stickerMasks: {},
+      texts: {
+        monthLabel: "DESEMBER",
+        hookText: "DATANG!",
+        stampText: "LAGI",
+        cameraTag: "DSC_0026"
+      },
+      colors: {
+        sunburstColor: "#FFD426"
+      },
+      audioUrl: "/samples/audio/teh-hijau-20s.mp3",
+      audioFileName: "beat-drop-pantun.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080x1350",
+      selectedAspect: "4:5",
+      stickerMode: "diecut",
+      stickerFraming: "upper",
+      calendarDay: 12
+    }
+  },
+  "rekap-tahun-dual": {
+    slug: "rekap-tahun-dual",
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "recap1", label: "Momen 01 \u2014 Awal Tahun", hint: "Slide pembuka rekap", supportsCrop: true, defaultCrop: "center" },
+      { key: "recap2", label: "Momen 02 \u2014 Liburan", hint: "Polaroid loop 1", supportsCrop: true, defaultCrop: "center" },
+      { key: "recap3", label: "Momen 03 \u2014 Favorit", hint: "Polaroid loop 2", supportsCrop: true, defaultCrop: "top" },
+      { key: "recap4", label: "Momen 04 \u2014 Tongkrongan", hint: "Kolase horizontal/vertikal", supportsCrop: true, defaultCrop: "center" },
+      { key: "recap5", label: "Momen 05 \u2014 Pencapaian", hint: "Spotlight teks 3D", supportsCrop: true, defaultCrop: "top" },
+      { key: "recap6", label: "Momen 06 \u2014 Akhir Tahun", hint: "Penutup Rekap 2026", supportsCrop: true, defaultCrop: "top" }
+    ],
+    textFields: [
+      { key: "recapTitle", label: "Judul Rekap Utama", placeholder: "Contoh: REKAP 2026", type: "text", maxLength: 24, group: "Header Rekap" },
+      { key: "recapSub", label: "Subjudul / Nama Kamu", placeholder: "Contoh: DIRANGKUM OLEH RAKA", type: "text", maxLength: 36, group: "Header Rekap" },
+      { key: "closingMessage", label: "Pesan Tahun Baru", placeholder: "Terima kasih 2026...", type: "textarea", maxLength: 180, group: "Penutup" }
+    ],
+    colorFields: [
+      { key: "accentColor", label: "Warna Aksen Teks", swatches: ["#FF4D00", "#2E6BE6", "#00A859", "#D99B16"] }
+    ],
+    scenes: [
+      { id: "r1", code: "01", label: "Title Card", timeSec: 0, description: "Tipografi tahun raksasa + countdown" },
+      { id: "r2", code: "02", label: "Auto Loop", timeSec: 6.5, description: "Polaroid meluncur sinkron beat" },
+      { id: "r3", code: "03", label: "Highlight Reel", timeSec: 14, description: "Montase 6 momen terbaik" },
+      { id: "r4", code: "04", label: "Outro 2027", timeSec: 21.5, description: "Pesan penutup dual rasio" }
+    ],
+    renderPresets: [
+      { id: "9:16-1080", label: "TikTok / Reels 9:16", resolution: "1080 \xD7 1920", fpsLabel: "60 FPS", badge: "VERTIKAL" },
+      { id: "16:9-1080", label: "YouTube / TV 16:9", resolution: "1920 \xD7 1080", fpsLabel: "60 FPS", badge: "LANDSCAPE" }
+    ],
+    defaults: {
+      media: {
+        recap1: "/samples/teh-hijau/teh-hijau-1.jpg",
+        recap2: "/samples/teh-hijau/teh-hijau-2.jpg",
+        recap3: "/samples/teh-hijau/teh-hijau-3.jpg",
+        recap4: "/samples/generic/blossom-sky.jpg",
+        recap5: "/samples/teh-hijau/teh-hijau-1.jpg",
+        recap6: "/samples/teh-hijau/teh-hijau-2.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        recapTitle: "REKAP 2026",
+        recapSub: "DIRANGKUM OLEH STUDIO KAMU",
+        closingMessage: "Semua tawa, perjalanan, dan pelajaran terbaik tahun ini tersimpan rapi di sini."
+      },
+      colors: {
+        accentColor: "#FF4D00"
+      },
+      audioUrl: "/samples/audio/dawn-piano-65s.mp3",
+      audioFileName: "year-recap-anthem.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "9:16-1080",
+      selectedAspect: "9:16",
+      stickerMode: "rounded",
+      stickerFraming: "upper",
+      calendarDay: 31
+    }
+  }
+};
+function getSchemaBySlug(slug) {
+  return TEMPLATE_SCHEMAS[slug];
+}
+
+// server/db.ts
+ensureServerDirectories();
+var db = new DatabaseSync(path2.join(SERVER_DATA_DIR, "nishiro.db"));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    avatar_initials TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS owned_orders (
+    order_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    remaining_quota INTEGER NOT NULL,
+    total_quota INTEGER NOT NULL,
+    purchased_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS transactions (
+    id TEXT PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    user_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    target_order_id TEXT,
+    items_json TEXT NOT NULL,
+    subtotal INTEGER NOT NULL,
+    discount INTEGER NOT NULL,
+    unique_code INTEGER NOT NULL,
+    total_paid INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'sandbox',
+    provider_ref TEXT,
+    qr_string TEXT,
+    rrn_claim TEXT,
+    created_at TEXT NOT NULL,
+    paid_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS render_jobs (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    preset_name TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    resolution TEXT NOT NULL,
+    fps_label TEXT NOT NULL,
+    render_preset_id TEXT NOT NULL,
+    test_clip INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    stage TEXT NOT NULL DEFAULT 'Dalam antrean',
+    current_frame INTEGER NOT NULL DEFAULT 0,
+    total_frames INTEGER NOT NULL DEFAULT 0,
+    eta_sec INTEGER NOT NULL DEFAULT 0,
+    output_file TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    FOREIGN KEY (order_id) REFERENCES owned_orders(order_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+`);
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+function verifyPassword(password, stored) {
+  const [salt, originalHash] = stored.split(":");
+  if (!salt || !originalHash) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const originalBuf = Buffer.from(originalHash, "hex");
+  if (derived.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derived, originalBuf);
+}
+function makeInitials(name) {
+  return name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("") || "FD";
+}
+function cloneDefaultConfig(slug) {
+  const schema = getSchemaBySlug(slug);
+  if (!schema) {
+    return {
+      media: {},
+      crops: {},
+      stickerMasks: {},
+      texts: {},
+      colors: {},
+      audioUrl: "",
+      audioFileName: "Default Audio",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: "9:16",
+      stickerMode: "diecut",
+      stickerFraming: "upper",
+      calendarDay: 12
+    };
+  }
+  return JSON.parse(JSON.stringify(schema.defaults));
+}
+function seedInitialData() {
+  const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM users").get();
+  if (Number(countRow?.cnt ?? 0) > 0) return;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    "usr_admin_01",
+    "Admin NISHIRO STUDIO",
+    "admin@nishiro.studio",
+    hashPassword("admin123"),
+    "admin",
+    "NS",
+    now
+  );
+  db.prepare(
+    `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    "usr_demo_01",
+    "Kreator Demo",
+    "kreator@nishiro.studio",
+    hashPassword("demo123"),
+    "user",
+    "KD",
+    now
+  );
+  const tehConfig = cloneDefaultConfig("teh-hijau-edit");
+  db.prepare(
+    `INSERT INTO owned_orders (order_id, user_id, slug, remaining_quota, total_quota, purchased_at, updated_at, config_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    "ORD-DEMO-01",
+    "usr_demo_01",
+    "teh-hijau-edit",
+    3,
+    3,
+    now,
+    now,
+    JSON.stringify(tehConfig)
+  );
+  db.prepare(
+    `INSERT INTO transactions (id, code, user_id, type, target_order_id, items_json, subtotal, discount, unique_code, total_paid, status, provider, provider_ref, created_at, paid_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    "tx_demo_01",
+    "NS-202612-001",
+    "usr_demo_01",
+    "preset",
+    null,
+    JSON.stringify([{ slug: "teh-hijau-edit", name: "Teh Hijau Lyric Edit", price: 15e3 }]),
+    15e3,
+    0,
+    142,
+    15142,
+    "LUNAS",
+    "sandbox",
+    "SBX-SEED-001",
+    now,
+    now
+  );
+}
+seedInitialData();
+function mapUserRow(row) {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    role: row.role === "admin" ? "admin" : "user",
+    avatarInitials: String(row.avatar_initials)
+  };
+}
+function createSessionForUser(userId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const now = /* @__PURE__ */ new Date();
+  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1e3);
+  db.prepare(
+    `INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`
+  ).run(token, userId, expires.toISOString(), now.toISOString());
+  return token;
+}
+function mapRenderJobRow(row) {
+  const id = String(row.id);
+  const status = String(row.status);
+  const outputFile = row.output_file ? String(row.output_file) : "";
+  const isExternalUrl = /^https?:\/\//i.test(outputFile);
+  return {
+    id,
+    orderId: String(row.order_id),
+    slug: String(row.slug),
+    presetName: String(row.preset_name),
+    engine: String(row.engine),
+    resolution: String(row.resolution),
+    fpsLabel: String(row.fps_label),
+    createdAt: String(row.created_at),
+    expiresAt: row.expires_at ? String(row.expires_at) : String(row.created_at),
+    downloadUrl: outputFile ? isExternalUrl ? outputFile : `/api/cloud/jobs/${id}/download` : "",
+    streamUrl: outputFile ? isExternalUrl ? outputFile : `/storage/renders/${outputFile}` : "",
+    status,
+    progress: Number(row.progress ?? 0),
+    stage: String(row.stage ?? ""),
+    currentFrame: Number(row.current_frame ?? 0),
+    totalFrames: Number(row.total_frames ?? 0),
+    etaSec: Number(row.eta_sec ?? 0),
+    errorMessage: row.error_message ? String(row.error_message) : void 0
+  };
+}
+function mapOwnedOrderRow(row) {
+  const orderId = String(row.order_id);
+  const jobRows = db.prepare(
+    `SELECT * FROM render_jobs WHERE order_id = ? AND status IN ('completed', 'queued', 'running') ORDER BY created_at DESC LIMIT 10`
+  ).all(orderId);
+  return {
+    orderId,
+    slug: String(row.slug),
+    remainingQuota: Number(row.remaining_quota),
+    totalQuota: Number(row.total_quota),
+    purchasedAt: String(row.purchased_at),
+    updatedAt: String(row.updated_at),
+    config: JSON.parse(String(row.config_json)),
+    renderHistory: jobRows.map(mapRenderJobRow)
+  };
+}
+function mapTransactionRow(row) {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    type: row.type === "quota" ? "quota" : "preset",
+    items: JSON.parse(String(row.items_json)),
+    subtotal: Number(row.subtotal),
+    discount: Number(row.discount),
+    uniqueCode: Number(row.unique_code),
+    totalPaid: Number(row.total_paid),
+    status: String(row.status) === "LUNAS" ? "LUNAS" : "PENDING",
+    provider: String(row.provider ?? "sandbox"),
+    qrString: row.qr_string ? String(row.qr_string) : void 0,
+    rrnClaim: row.rrn_claim ? String(row.rrn_claim) : void 0,
+    createdAt: String(row.created_at)
+  };
+}
+function settleTransactionAndUnlock(txId) {
+  const txRow = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+  if (!txRow) return null;
+  if (String(txRow.status) === "LUNAS") {
+    return mapTransactionRow(txRow);
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const userId = String(txRow.user_id);
+  const type = String(txRow.type);
+  const items = JSON.parse(String(txRow.items_json));
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`UPDATE transactions SET status = 'LUNAS', paid_at = ? WHERE id = ?`).run(
+      now,
+      txId
+    );
+    if (type === "quota" && txRow.target_order_id) {
+      db.prepare(
+        `UPDATE owned_orders
+         SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
+         WHERE order_id = ?`
+      ).run(
+        BRAND_CONFIG.topUpQuotaAmount,
+        BRAND_CONFIG.topUpQuotaAmount,
+        now,
+        String(txRow.target_order_id)
+      );
+    } else {
+      items.forEach((item, idx) => {
+        const offer = getOfferBySlug(item.slug);
+        if (!offer) return;
+        const existing = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, item.slug);
+        if (existing) {
+          db.prepare(
+            `UPDATE owned_orders
+             SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
+             WHERE order_id = ?`
+          ).run(offer.defaultQuota, offer.defaultQuota, now, String(existing.order_id));
+        } else {
+          const randSuffix = crypto.randomBytes(2).toString("hex").toUpperCase();
+          const newOrderId = `ORD-${Date.now().toString().slice(-4)}-${randSuffix}${idx}`;
+          const defaultCfg = cloneDefaultConfig(item.slug);
+          db.prepare(
+            `INSERT INTO owned_orders (order_id, user_id, slug, remaining_quota, total_quota, purchased_at, updated_at, config_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            newOrderId,
+            userId,
+            item.slug,
+            offer.defaultQuota,
+            offer.defaultQuota,
+            now,
+            now,
+            JSON.stringify(defaultCfg)
+          );
+        }
+      });
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  const updated = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+  return updated ? mapTransactionRow(updated) : null;
+}
+
+// server/middleware/auth.ts
+var SESSION_COOKIE_NAME = "fd_session";
+function attachUser(req, _res, next) {
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  const header = req.headers.authorization;
+  const bearerToken = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const token = typeof cookieToken === "string" && cookieToken ? cookieToken : bearerToken;
+  if (!token) {
+    return next();
+  }
+  const row = db.prepare(
+    `SELECT u.* FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token = ? AND s.expires_at > ?`
+  ).get(token, (/* @__PURE__ */ new Date()).toISOString());
+  if (row) {
+    req.user = mapUserRow(row);
+    req.sessionToken = token;
+  }
+  next();
+}
+function requireAuth(req, res, next) {
+  if (!req.user) {
+    res.status(401).json({ error: "Silakan masuk ke akun terlebih dahulu." });
+    return;
+  }
+  next();
+}
+function requireAdmin(req, res, next) {
+  if (!req.user) {
+    res.status(401).json({ error: "Silakan masuk sebagai Admin." });
+    return;
+  }
+  if (req.user.role !== "admin") {
+    res.status(403).json({ error: "Akses khusus Admin NISHIRO STUDIO." });
+    return;
+  }
+  next();
+}
+
+// server/routes/admin.ts
+import { Router } from "express";
+
+// server/services/paymentGateway.ts
+import crypto2 from "node:crypto";
+
+// server/services/qrisDynamic.ts
+import QRCode from "qrcode";
+function crc16CcittFalse(input) {
+  let crc = 65535;
+  for (let i = 0; i < input.length; i++) {
+    crc ^= input.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) {
+      if ((crc & 32768) !== 0) {
+        crc = (crc << 1 ^ 4129) & 65535;
+      } else {
+        crc = crc << 1 & 65535;
+      }
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, "0");
+}
+function parseEmvTlv(payload) {
+  const tags = [];
+  let i = 0;
+  while (i + 4 <= payload.length) {
+    const tag = payload.slice(i, i + 2);
+    const lenStr = payload.slice(i + 2, i + 4);
+    const len = Number.parseInt(lenStr, 10);
+    if (!Number.isFinite(len) || len < 0 || i + 4 + len > payload.length) {
+      throw new Error(`Invalid EMVCo TLV at offset ${i} (tag=${tag}, len=${lenStr})`);
+    }
+    const value = payload.slice(i + 4, i + 4 + len);
+    tags.push({ tag, value });
+    i += 4 + len;
+  }
+  if (i !== payload.length) {
+    throw new Error(`Trailing bytes in EMVCo TLV payload at offset ${i}`);
+  }
+  return tags;
+}
+function serializeEmvTlv(tags) {
+  return tags.map(({ tag, value }) => {
+    const len = String(value.length).padStart(2, "0");
+    return `${tag}${len}${value}`;
+  }).join("");
+}
+function validateQrisPayload(payload) {
+  const trimmed = payload.trim();
+  const crcIdx = trimmed.lastIndexOf("6304");
+  if (crcIdx === -1 || crcIdx + 8 !== trimmed.length) {
+    throw new Error("QRIS payload tidak memiliki tag CRC-16 (6304) yang valid.");
+  }
+  const bodyForCrc = trimmed.slice(0, crcIdx + 4);
+  const expectedCrc = trimmed.slice(crcIdx + 4).toUpperCase();
+  const actualCrc = crc16CcittFalse(bodyForCrc);
+  if (actualCrc !== expectedCrc) {
+    throw new Error(`Checksum QRIS tidak cocok (expected ${expectedCrc}, got ${actualCrc}).`);
+  }
+}
+function extractQrisMerchantMeta(payload) {
+  const trimmed = payload.trim();
+  const tags = parseEmvTlv(trimmed);
+  const byTag = new Map(tags.map((t) => [t.tag, t.value]));
+  let nmid = null;
+  const tag51 = byTag.get("51");
+  if (tag51) {
+    try {
+      const sub51 = parseEmvTlv(tag51);
+      nmid = sub51.find((s) => s.tag === "02")?.value ?? null;
+    } catch {
+      nmid = null;
+    }
+  }
+  if (!nmid) {
+    for (const t of tags) {
+      if (t.tag >= "26" && t.tag <= "51") {
+        try {
+          const sub = parseEmvTlv(t.value);
+          const candidate = sub.find((s) => /^ID\d{10,}$/i.test(s.value));
+          if (candidate) {
+            nmid = candidate.value;
+            break;
+          }
+        } catch {
+        }
+      }
+    }
+  }
+  return {
+    merchantName: byTag.get("59") || "MERCHANT QRIS",
+    merchantCity: byTag.get("60") || "INDONESIA",
+    nmid,
+    poiMethod: byTag.get("01") || "11"
+  };
+}
+function convertStaticToDynamicQris(staticPayload, amountIdr) {
+  const trimmed = staticPayload.trim();
+  validateQrisPayload(trimmed);
+  const amount = Math.round(amountIdr);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error(`Nominal QRIS tidak valid: ${amountIdr}`);
+  }
+  const tags = parseEmvTlv(trimmed).filter((t) => t.tag !== "63");
+  const nextTags = [];
+  let hasInserted54 = false;
+  for (const tag of tags) {
+    if (tag.tag === "01") {
+      nextTags.push({ tag: "01", value: "12" });
+      continue;
+    }
+    if (tag.tag === "54") {
+      nextTags.push({ tag: "54", value: String(amount) });
+      hasInserted54 = true;
+      continue;
+    }
+    if (tag.tag === "58" && !hasInserted54) {
+      nextTags.push({ tag: "54", value: String(amount) });
+      hasInserted54 = true;
+    }
+    nextTags.push(tag);
+  }
+  if (!hasInserted54) {
+    nextTags.push({ tag: "54", value: String(amount) });
+  }
+  const bodyWithCrcPrefix = `${serializeEmvTlv(nextTags)}6304`;
+  const crc = crc16CcittFalse(bodyWithCrcPrefix);
+  return `${bodyWithCrcPrefix}${crc}`;
+}
+async function renderQrisDataUrl(payload) {
+  return QRCode.toDataURL(payload, {
+    errorCorrectionLevel: "M",
+    margin: 2,
+    width: 320,
+    color: {
+      dark: "#111111",
+      light: "#FFFFFF"
+    }
+  });
+}
+
+// server/services/paymentGateway.ts
+function getConfiguredQrisMeta() {
+  if (!STATIC_QRIS_PAYLOAD) {
+    return { merchantName: null, nmid: null };
+  }
+  try {
+    const meta = extractQrisMerchantMeta(STATIC_QRIS_PAYLOAD);
+    return { merchantName: meta.merchantName, nmid: meta.nmid };
+  } catch {
+    return { merchantName: null, nmid: null };
+  }
+}
+async function createQrisCharge(params) {
+  if (PAYMENT_PROVIDER === "midtrans" && MIDTRANS_SERVER_KEY) {
+    const baseUrl = MIDTRANS_IS_PRODUCTION ? "https://api.midtrans.com/v2/charge" : "https://api.sandbox.midtrans.com/v2/charge";
+    const auth = Buffer.from(`${MIDTRANS_SERVER_KEY}:`).toString("base64");
+    const resp = await fetch(baseUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Basic ${auth}`
+      },
+      body: JSON.stringify({
+        payment_type: "qris",
+        transaction_details: {
+          order_id: params.txCode,
+          gross_amount: Math.round(params.grossAmount)
+        },
+        customer_details: {
+          first_name: params.customerName,
+          email: params.customerEmail
+        }
+      })
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error(`Midtrans charge failed (${resp.status}): ${txt}`);
+    }
+    const data = await resp.json();
+    const qrAction = data.actions?.find((a) => a.name === "generate-qr-code");
+    return {
+      provider: "midtrans",
+      providerRef: data.transaction_id || params.txCode,
+      qrString: data.qr_string || qrAction?.url || `MIDTRANS:${params.txCode}`,
+      qrImageUrl: qrAction?.url,
+      merchantName: "NISHIRO STUDIO",
+      nmid: null
+    };
+  }
+  if (PAYMENT_PROVIDER === "qris_dynamic" && STATIC_QRIS_PAYLOAD) {
+    const meta = extractQrisMerchantMeta(STATIC_QRIS_PAYLOAD);
+    const dynamicQr = convertStaticToDynamicQris(STATIC_QRIS_PAYLOAD, params.grossAmount);
+    const qrImageUrl2 = await renderQrisDataUrl(dynamicQr);
+    return {
+      provider: "qris_dynamic",
+      providerRef: `QRIS-${params.txCode}`,
+      qrString: dynamicQr,
+      qrImageUrl: qrImageUrl2,
+      merchantName: meta.merchantName,
+      nmid: meta.nmid
+    };
+  }
+  const syntheticQr = `00020101021226580014ID.CO.NISHIRO0215${params.txCode}520457345303360540${params.grossAmount}5802ID5913NISHIRO_STORE6007JAKARTA6304`;
+  const qrImageUrl = await renderQrisDataUrl(syntheticQr);
+  return {
+    provider: "sandbox",
+    providerRef: `SBX-${params.txCode}`,
+    qrString: syntheticQr,
+    qrImageUrl,
+    merchantName: "NISHIRO_STORE (Sandbox)",
+    nmid: null
+  };
+}
+function verifyMidtransSignature(orderId, statusCode, grossAmount, signatureKey) {
+  if (!MIDTRANS_SERVER_KEY || !signatureKey) return false;
+  const raw = `${orderId}${statusCode}${grossAmount}${MIDTRANS_SERVER_KEY}`;
+  const expected = crypto2.createHash("sha512").update(raw).digest("hex");
+  return expected === signatureKey;
+}
+
+// server/services/renderWorker.ts
+import { execFile, spawn } from "node:child_process";
+import crypto3 from "node:crypto";
+import fs2 from "node:fs";
+import path3 from "node:path";
+
+// server/services/githubActionsWorker.ts
+async function dispatchGithubActionsRender(jobId, buildPropsFn) {
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  if (!jobRow) return;
+  const markFailed = (reason) => {
+    db.prepare(
+      `UPDATE render_jobs SET status = 'failed', stage = 'Gagal memicu GitHub Actions', error_message = ?, eta_sec = 0 WHERE id = ?`
+    ).run(reason, jobId);
+  };
+  if (!GITHUB_TOKEN || !GITHUB_REPO) {
+    markFailed("GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.");
+    return;
+  }
+  const orderRow = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(String(jobRow.order_id));
+  if (!orderRow) {
+    markFailed("Order tidak ditemukan.");
+    return;
+  }
+  const offer = getOfferBySlug(String(jobRow.slug));
+  const compositionId = offer?.remotionId || "TehHijauEdit";
+  const config = JSON.parse(String(orderRow.config_json));
+  const props = buildPropsFn(String(jobRow.slug), config, PUBLIC_API_ORIGIN);
+  const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, "")}/api/cloud/webhook/render-complete`;
+  db.prepare(
+    `UPDATE render_jobs SET status = 'rendering', progress = 10, stage = 'Mengirim job ke GitHub Actions cloud worker...', eta_sec = 90 WHERE id = ?`
+  ).run(jobId);
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW_ID)}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${GITHUB_TOKEN}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          ref: GITHUB_REF,
+          inputs: {
+            job_id: jobId,
+            composition_id: compositionId,
+            props_json: JSON.stringify(props),
+            total_frames: String(jobRow.total_frames),
+            fps: String(offer?.fps ?? 60),
+            webhook_url: webhookUrl,
+            webhook_secret: RENDER_WEBHOOK_SECRET || "dev-webhook-secret"
+          }
+        }),
+        signal: AbortSignal.timeout(1e4)
+      }
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      markFailed(`GitHub Actions HTTP ${res.status}: ${text.slice(0, 160)}`);
+      return;
+    }
+    db.prepare(
+      `UPDATE render_jobs SET progress = 25, stage = 'GitHub Actions Ubuntu worker sedang merender MP4...', eta_sec = 75 WHERE id = ?`
+    ).run(jobId);
+  } catch (err) {
+    markFailed(err instanceof Error ? err.message : "Gagal menghubungi GitHub Actions API.");
+  }
+}
+
+// server/services/renderWorker.ts
+var REMOTION_SLUGS = /* @__PURE__ */ new Set([
+  "teh-hijau-edit",
+  "her-minimalist-sky",
+  "her-wrapped-birthday"
+]);
+var bundlePromise = null;
+var stillLock = Promise.resolve();
+var renderQueue = [];
+var workerActive = false;
+var activeRenderJobId = null;
+var activeProcesses = /* @__PURE__ */ new Map();
+var cancelledJobs = /* @__PURE__ */ new Set();
+function isRemotionAvailable() {
+  return fs2.existsSync(REMOTION_CLI_JS) && fs2.existsSync(path3.join(REMOTION_PROJECT_DIR, "src", "index.ts"));
+}
+function isBundleReady() {
+  return fs2.existsSync(path3.join(REMOTION_BUNDLE_DIR, "index.html"));
+}
+function getActiveRenderJobId() {
+  return activeRenderJobId;
+}
+function checkFfmpegAvailable() {
+  return new Promise((resolve) => {
+    execFile(FFMPEG_BIN, ["-version"], { windowsHide: true }, (err) => {
+      resolve(!err);
+    });
+  });
+}
+function runProcess(cmd, args, cwd, onOutput, jobId) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      cwd,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    if (jobId) {
+      activeProcesses.set(jobId, child);
+    }
+    let stderrBuf = "";
+    child.stdout?.on("data", (d) => {
+      const txt = d.toString();
+      onOutput?.(txt);
+    });
+    child.stderr?.on("data", (d) => {
+      const txt = d.toString();
+      stderrBuf = (stderrBuf + txt).slice(-4e3);
+      onOutput?.(txt);
+    });
+    child.on("error", (err) => {
+      if (jobId) activeProcesses.delete(jobId);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (jobId) activeProcesses.delete(jobId);
+      if (jobId && cancelledJobs.has(jobId)) {
+        reject(new Error("CANCELLED"));
+        return;
+      }
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`Process exited with code ${code}: ${stderrBuf.trim().slice(-400)}`));
+      }
+    });
+  });
+}
+async function ensureRemotionBundle(force = false) {
+  if (!isRemotionAvailable()) {
+    throw new Error(`Remotion CLI tidak ditemukan di ${REMOTION_PROJECT_DIR}`);
+  }
+  if (!force && isBundleReady()) {
+    return;
+  }
+  if (bundlePromise) {
+    return bundlePromise;
+  }
+  bundlePromise = (async () => {
+    fs2.mkdirSync(REMOTION_BUNDLE_DIR, { recursive: true });
+    await runProcess(
+      process.execPath,
+      [REMOTION_CLI_JS, "bundle", "src/index.ts", "--out-dir", REMOTION_BUNDLE_DIR],
+      REMOTION_PROJECT_DIR
+    );
+  })().finally(() => {
+    bundlePromise = null;
+  });
+  return bundlePromise;
+}
+function resolveMediaUrlForRemotion(val, originOverride = API_LOCAL_ORIGIN) {
+  if (!val) return "";
+  if (val.startsWith("/storage/") || val.startsWith("/samples/") || val.startsWith("/previews/")) {
+    return `${originOverride}${val}`;
+  }
+  return val;
+}
+function resolveLocalDiskPath(val) {
+  if (!val) return null;
+  if (val.startsWith("/storage/")) {
+    const p = path3.join(STORAGE_DIR, val.replace("/storage/", ""));
+    return fs2.existsSync(p) ? p : null;
+  }
+  if (val.startsWith("/samples/")) {
+    const p = path3.join(SAMPLES_DIR, val.replace("/samples/", ""));
+    return fs2.existsSync(p) ? p : null;
+  }
+  if (val.startsWith("/previews/")) {
+    const p = path3.join(PREVIEWS_DIR, val.replace("/previews/", ""));
+    return fs2.existsSync(p) ? p : null;
+  }
+  const pubFallback = path3.join(ROOT_DIR, "public", val.replace(/^\/+/, ""));
+  return fs2.existsSync(pubFallback) ? pubFallback : null;
+}
+function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
+  const schema = getSchemaBySlug(slug);
+  const defMedia = schema?.defaults.media ?? {};
+  const defTexts = schema?.defaults.texts ?? {};
+  const defColors = schema?.defaults.colors ?? {};
+  const pickMedia = (key) => resolveMediaUrlForRemotion(
+    config.stickerMasks[key] || config.media[key] || defMedia[key],
+    originOverride
+  );
+  if (slug === "teh-hijau-edit") {
+    return {
+      photo1: pickMedia("photo1"),
+      photo2: pickMedia("photo2"),
+      photo3: pickMedia("photo3"),
+      songTitle: config.texts.songTitle ?? defTexts.songTitle ?? "TEH HIJAU \u2014 TULUS",
+      watermarkTag: config.texts.watermarkTag ?? defTexts.watermarkTag ?? "@nishiro.studio",
+      matchaColor: config.colors.matchaColor ?? defColors.matchaColor ?? "#6A9E5B",
+      creamBg: config.colors.creamBg ?? defColors.creamBg ?? "#FAF6EE",
+      stampColor: config.colors.stampColor ?? defColors.stampColor ?? "#E04F3E"
+    };
+  }
+  if (slug === "her-minimalist-sky") {
+    return {
+      recipientName: config.texts.recipientName ?? defTexts.recipientName ?? "Nama Pasangan",
+      birthdayDate: config.texts.birthdayDate ?? defTexts.birthdayDate ?? "01 JANUARI 2027",
+      closingMessage: config.texts.closingMessage ?? defTexts.closingMessage ?? "",
+      blossomCover: pickMedia("blossomCover"),
+      p01: pickMedia("p01"),
+      p02: pickMedia("p02"),
+      p03: pickMedia("p03"),
+      p04: pickMedia("p04"),
+      p05: pickMedia("p05"),
+      p06: pickMedia("p06"),
+      p07: pickMedia("p07"),
+      p08: pickMedia("p08"),
+      p09: pickMedia("p09")
+    };
+  }
+  if (slug === "her-wrapped-birthday") {
+    return {
+      recipientName: config.texts.recipientName ?? defTexts.recipientName ?? "Nama Pasangan",
+      birthdayDate: config.texts.birthdayDate ?? defTexts.birthdayDate ?? "01 JANUARI 2027",
+      closingMessage: config.texts.closingMessage ?? defTexts.closingMessage ?? "",
+      photo01: pickMedia("photo01"),
+      photo02: pickMedia("photo02"),
+      photo03: pickMedia("photo03"),
+      photo04: pickMedia("photo04"),
+      photo05: pickMedia("photo05"),
+      photo06: pickMedia("photo06"),
+      photo07: pickMedia("photo07"),
+      photo08: pickMedia("photo08"),
+      photo09: pickMedia("photo09"),
+      photo10: pickMedia("photo10"),
+      photo11: pickMedia("photo11"),
+      photo12: pickMedia("photo12")
+    };
+  }
+  return {};
+}
+async function renderRemotionStill(params) {
+  const offer = getOfferBySlug(params.slug);
+  if (!offer || !REMOTION_SLUGS.has(params.slug) || !isRemotionAvailable()) {
+    return { url: "", frame: 0, engine: "client-live" };
+  }
+  const runStill = async () => {
+    await ensureRemotionBundle();
+    const frame = Math.max(
+      0,
+      Math.min(offer.totalFrames - 1, Math.round(params.timeSec * offer.fps))
+    );
+    const propsObj = buildRemotionProps(params.slug, params.config);
+    const hash = crypto3.createHash("sha1").update(JSON.stringify({ orderId: params.orderId, slug: params.slug, frame, propsObj })).digest("hex").slice(0, 14);
+    const outName = `still_${params.slug}_${frame}_${hash}.png`;
+    const outPath = path3.join(STILLS_STORAGE_DIR, outName);
+    if (!fs2.existsSync(outPath)) {
+      const propsFile = path3.join(TMP_STORAGE_DIR, `props_${hash}.json`);
+      fs2.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
+      try {
+        await runProcess(
+          process.execPath,
+          [
+            REMOTION_CLI_JS,
+            "still",
+            REMOTION_BUNDLE_DIR,
+            offer.remotionId,
+            outPath,
+            "--frame",
+            String(frame),
+            "--props",
+            propsFile,
+            "--gl",
+            "angle",
+            "--scale",
+            "0.5",
+            "--log",
+            "error"
+          ],
+          REMOTION_PROJECT_DIR
+        );
+      } finally {
+        fs2.rmSync(propsFile, { force: true });
+      }
+    }
+    return {
+      url: `/storage/stills/${outName}`,
+      frame,
+      engine: "remotion"
+    };
+  };
+  const task = stillLock.then(runStill, runStill);
+  stillLock = task.catch(() => {
+  });
+  return task;
+}
+function updateJobProgress(jobId, fields) {
+  const parts = [];
+  const vals = [];
+  if (fields.status !== void 0) {
+    parts.push("status = ?");
+    vals.push(fields.status);
+  }
+  if (fields.progress !== void 0) {
+    parts.push("progress = ?");
+    vals.push(Math.max(0, Math.min(100, Math.round(fields.progress))));
+  }
+  if (fields.stage !== void 0) {
+    parts.push("stage = ?");
+    vals.push(fields.stage);
+  }
+  if (fields.currentFrame !== void 0) {
+    parts.push("current_frame = ?");
+    vals.push(fields.currentFrame);
+  }
+  if (fields.totalFrames !== void 0) {
+    parts.push("total_frames = ?");
+    vals.push(fields.totalFrames);
+  }
+  if (fields.etaSec !== void 0) {
+    parts.push("eta_sec = ?");
+    vals.push(Math.max(0, Math.round(fields.etaSec)));
+  }
+  if (fields.outputFile !== void 0) {
+    parts.push("output_file = ?");
+    vals.push(fields.outputFile);
+  }
+  if (fields.errorMessage !== void 0) {
+    parts.push("error_message = ?");
+    vals.push(fields.errorMessage);
+  }
+  if (fields.expiresAt !== void 0) {
+    parts.push("expires_at = ?");
+    vals.push(fields.expiresAt);
+  }
+  if (parts.length === 0) return;
+  vals.push(jobId);
+  db.prepare(`UPDATE render_jobs SET ${parts.join(", ")} WHERE id = ?`).run(...vals);
+}
+async function applyCustomAudioIfNeeded(videoPath, config, durationSec, jobId) {
+  const audioDisk = resolveLocalDiskPath(config.audioUrl);
+  const needsAudioSwap = (config.audioUrl.startsWith("/storage/") || config.audioStartSec > 0.2) && Boolean(audioDisk);
+  if (!needsAudioSwap || !audioDisk) return videoPath;
+  const muxedPath = videoPath.replace(/\.mp4$/, "_audio.mp4");
+  await runProcess(
+    FFMPEG_BIN,
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      videoPath,
+      "-ss",
+      String(Math.max(0, config.audioStartSec || 0)),
+      "-i",
+      audioDisk,
+      "-t",
+      String(durationSec),
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c:v",
+      "copy",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-shortest",
+      "-movflags",
+      "+faststart",
+      "-y",
+      muxedPath
+    ],
+    ROOT_DIR,
+    void 0,
+    jobId
+  );
+  fs2.rmSync(videoPath, { force: true });
+  fs2.renameSync(muxedPath, videoPath);
+  return videoPath;
+}
+async function executeRemotionJob(jobRow) {
+  const jobId = String(jobRow.id);
+  const orderId = String(jobRow.order_id);
+  const slug = String(jobRow.slug);
+  const renderPresetId = String(jobRow.render_preset_id);
+  const testClip = Number(jobRow.test_clip) === 1;
+  const offer = getOfferBySlug(slug);
+  const orderRow = db.prepare("SELECT config_json FROM owned_orders WHERE order_id = ?").get(orderId);
+  const config = JSON.parse(String(orderRow?.config_json ?? "{}"));
+  updateJobProgress(jobId, { progress: 6, stage: "Menyiapkan bundle & proyek Remotion", etaSec: 25 });
+  await ensureRemotionBundle();
+  if (cancelledJobs.has(jobId)) throw new Error("CANCELLED");
+  const propsObj = buildRemotionProps(slug, config);
+  const propsFile = path3.join(TMP_STORAGE_DIR, `render_props_${jobId}.json`);
+  fs2.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
+  const scale = testClip || renderPresetId === "draft540" ? "0.5" : renderPresetId === "2k60" ? "1.3333" : "1";
+  const crf = renderPresetId === "draft540" || testClip ? "23" : "18";
+  const maxFrame = testClip ? Math.min(offer.totalFrames - 1, 299) : offer.totalFrames - 1;
+  const targetTotalFrames = maxFrame + 1;
+  const outName = `${jobId}.mp4`;
+  const finalOutPath = path3.join(RENDERS_STORAGE_DIR, outName);
+  const startedAt = Date.now();
+  const CHUNK_SIZE = 650;
+  const chunkFiles = [];
+  try {
+    const totalChunks = testClip || targetTotalFrames <= 900 ? 1 : Math.ceil(targetTotalFrames / CHUNK_SIZE);
+    for (let c = 0; c < totalChunks; c++) {
+      if (cancelledJobs.has(jobId)) throw new Error("CANCELLED");
+      const startF = c * CHUNK_SIZE;
+      const endF = totalChunks === 1 ? maxFrame : Math.min(maxFrame, startF + CHUNK_SIZE - 1);
+      const chunkOut = totalChunks === 1 ? finalOutPath : path3.join(TMP_STORAGE_DIR, `${jobId}_chunk_${c}.mp4`);
+      chunkFiles.push(chunkOut);
+      const args = [
+        REMOTION_CLI_JS,
+        "render",
+        REMOTION_BUNDLE_DIR,
+        offer.remotionId,
+        chunkOut,
+        `--frames=${startF}-${endF}`,
+        "--props",
+        propsFile,
+        "--gl",
+        "angle",
+        "--concurrency=2",
+        "--scale",
+        scale,
+        "--crf",
+        crf,
+        "--muted"
+      ];
+      if (totalChunks === 1) {
+        args.pop();
+      } else {
+        args.pop();
+      }
+      await runProcess(
+        process.execPath,
+        args,
+        REMOTION_PROJECT_DIR,
+        (chunkTxt) => {
+          const match = chunkTxt.match(/Rendered\s+(\d+)\s*\/\s*(\d+)/i);
+          if (match) {
+            const doneInChunk = Number(match[1]);
+            const globalDone = startF + doneInChunk;
+            const pct = 10 + Math.round(globalDone / targetTotalFrames * 82);
+            const elapsedSec = Math.max(1, (Date.now() - startedAt) / 1e3);
+            const fpsRate = globalDone / elapsedSec;
+            const eta = fpsRate > 0 ? Math.round((targetTotalFrames - globalDone) / fpsRate) : 15;
+            updateJobProgress(jobId, {
+              progress: Math.min(92, pct),
+              currentFrame: globalDone,
+              totalFrames: targetTotalFrames,
+              stage: totalChunks > 1 ? `Render segmen ${c + 1}/${totalChunks} (${globalDone}/${targetTotalFrames} frame)` : `Render ${globalDone} / ${targetTotalFrames} frame (${offer.fps}fps)`,
+              etaSec: eta
+            });
+          }
+        },
+        jobId
+      );
+    }
+    if (totalChunks > 1) {
+      updateJobProgress(jobId, {
+        progress: 94,
+        stage: "Menggabungkan segmen video lossless (FFmpeg)",
+        etaSec: 4
+      });
+      const listPath = path3.join(TMP_STORAGE_DIR, `${jobId}_concat.txt`);
+      fs2.writeFileSync(
+        listPath,
+        chunkFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n"),
+        "utf8"
+      );
+      await runProcess(
+        FFMPEG_BIN,
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          listPath,
+          "-c",
+          "copy",
+          "-movflags",
+          "+faststart",
+          "-y",
+          finalOutPath
+        ],
+        ROOT_DIR,
+        void 0,
+        jobId
+      );
+      fs2.rmSync(listPath, { force: true });
+      chunkFiles.forEach((f) => fs2.rmSync(f, { force: true }));
+    }
+    updateJobProgress(jobId, {
+      progress: 97,
+      stage: "Finalisasi audio & simpan MP4",
+      etaSec: 2
+    });
+    const dur = testClip ? Math.min(offer.durationSec, 5) : offer.durationSec;
+    await applyCustomAudioIfNeeded(finalOutPath, config, dur, jobId);
+    return outName;
+  } finally {
+    fs2.rmSync(propsFile, { force: true });
+    if (chunkFiles.length > 1) {
+      chunkFiles.forEach((f) => fs2.rmSync(f, { force: true }));
+    }
+  }
+}
+async function executeFfmpegSlideshowJob(jobRow) {
+  const jobId = String(jobRow.id);
+  const orderId = String(jobRow.order_id);
+  const slug = String(jobRow.slug);
+  const renderPresetId = String(jobRow.render_preset_id);
+  const testClip = Number(jobRow.test_clip) === 1;
+  const offer = getOfferBySlug(slug);
+  const orderRow = db.prepare("SELECT config_json FROM owned_orders WHERE order_id = ?").get(orderId);
+  const config = JSON.parse(String(orderRow?.config_json ?? "{}"));
+  const mediaKeys = Object.keys(config.media);
+  const diskImages = mediaKeys.map((k) => resolveLocalDiskPath(config.stickerMasks[k] || config.media[k])).filter((p) => Boolean(p));
+  if (diskImages.length === 0) {
+    throw new Error("Tidak ada file gambar valid ditemukan untuk dirender.");
+  }
+  let outW = 1080;
+  let outH = 1350;
+  if (slug === "rekap-tahun-dual") {
+    const isLand = config.selectedAspect === "16:9" || renderPresetId.startsWith("16:9");
+    outW = isLand ? 1280 : 720;
+    outH = isLand ? 720 : 1280;
+  } else if (renderPresetId === "1440x1800") {
+    outW = 1080;
+    outH = 1350;
+  } else if (renderPresetId === "draft540") {
+    outW = 540;
+    outH = 675;
+  }
+  const totalSec = testClip ? 5 : Math.min(20, offer.durationSec);
+  const perSlide = Math.max(1.2, Number((totalSec / diskImages.length).toFixed(2)));
+  const outName = `${jobId}.mp4`;
+  const finalOutPath = path3.join(RENDERS_STORAGE_DIR, outName);
+  updateJobProgress(jobId, {
+    progress: 25,
+    stage: "Menyusun komposisi foto & filter FFmpeg",
+    etaSec: 5
+  });
+  const inputs = [];
+  const filters = [];
+  diskImages.forEach((imgPath, i) => {
+    inputs.push("-loop", "1", "-t", String(perSlide), "-i", imgPath);
+    filters.push(
+      `[${i}:v]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1,fps=30[v${i}]`
+    );
+  });
+  const audioDisk = resolveLocalDiskPath(config.audioUrl);
+  const concatInputs = diskImages.map((_, i) => `[v${i}]`).join("");
+  const filterComplex = `${filters.join(";")};${concatInputs}concat=n=${diskImages.length}:v=1:a=0[vout]`;
+  const ffArgs = ["-hide_banner", "-loglevel", "error", ...inputs];
+  if (audioDisk) {
+    ffArgs.push("-ss", String(Math.max(0, config.audioStartSec || 0)), "-i", audioDisk);
+  }
+  ffArgs.push("-filter_complex", filterComplex, "-map", "[vout]");
+  if (audioDisk) {
+    ffArgs.push("-map", `${diskImages.length}:a:0`, "-c:a", "aac", "-b:a", "128k", "-shortest");
+  }
+  ffArgs.push(
+    "-t",
+    String(totalSec),
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-crf",
+    "22",
+    "-movflags",
+    "+faststart",
+    "-y",
+    finalOutPath
+  );
+  updateJobProgress(jobId, {
+    progress: 58,
+    stage: "Encoding H.264 MP4 di server...",
+    etaSec: 4
+  });
+  await runProcess(FFMPEG_BIN, ffArgs, ROOT_DIR, void 0, jobId);
+  return outName;
+}
+async function processQueue() {
+  if (workerActive) return;
+  workerActive = true;
+  while (renderQueue.length > 0) {
+    const jobId = renderQueue.shift();
+    if (cancelledJobs.has(jobId)) {
+      cancelledJobs.delete(jobId);
+      continue;
+    }
+    const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+    if (!jobRow || String(jobRow.status) === "cancelled") continue;
+    activeRenderJobId = jobId;
+    updateJobProgress(jobId, {
+      status: "running",
+      progress: 4,
+      stage: "Memulai worker render...",
+      etaSec: 20
+    });
+    try {
+      const engine = String(jobRow.engine);
+      const outputFile = engine === "remotion" ? await executeRemotionJob(jobRow) : await executeFfmpegSlideshowJob(jobRow);
+      if (cancelledJobs.has(jobId)) {
+        fs2.rmSync(path3.join(RENDERS_STORAGE_DIR, outputFile), { force: true });
+        cancelledJobs.delete(jobId);
+        continue;
+      }
+      const expires = new Date(Date.now() + BRAND_CONFIG.retentionHours * 60 * 60 * 1e3).toISOString();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        updateJobProgress(jobId, {
+          status: "completed",
+          progress: 100,
+          stage: "Selesai \u2014 siap diunduh",
+          currentFrame: Number(jobRow.total_frames),
+          etaSec: 0,
+          outputFile,
+          expiresAt: expires
+        });
+        db.prepare(
+          `UPDATE owned_orders
+           SET remaining_quota = MAX(0, remaining_quota - 1), updated_at = ?
+           WHERE order_id = ?`
+        ).run((/* @__PURE__ */ new Date()).toISOString(), String(jobRow.order_id));
+        db.exec("COMMIT");
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    } catch (err) {
+      if (cancelledJobs.has(jobId) || err instanceof Error && err.message === "CANCELLED") {
+        updateJobProgress(jobId, {
+          status: "cancelled",
+          stage: "Dibatalkan \u2014 kuota tidak terpotong",
+          etaSec: 0
+        });
+        cancelledJobs.delete(jobId);
+      } else {
+        updateJobProgress(jobId, {
+          status: "failed",
+          stage: "Render gagal \u2014 kuota tidak terpotong",
+          errorMessage: err instanceof Error ? err.message : "Unknown render error",
+          etaSec: 0
+        });
+      }
+    } finally {
+      activeRenderJobId = null;
+    }
+  }
+  workerActive = false;
+}
+function enqueueRenderJob(jobId) {
+  if (RENDER_ENGINE === "github_actions") {
+    void dispatchGithubActionsRender(jobId, buildRemotionProps);
+    return;
+  }
+  renderQueue.push(jobId);
+  void processQueue();
+}
+function cancelRenderJob(jobId) {
+  cancelledJobs.add(jobId);
+  updateJobProgress(jobId, {
+    status: "cancelled",
+    stage: "Dibatalkan \u2014 kuota tidak terpotong",
+    etaSec: 0
+  });
+  const proc = activeProcesses.get(jobId);
+  if (proc?.pid) {
+    if (process.platform === "win32") {
+      execFile("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true }, () => {
+      });
+    } else {
+      proc.kill("SIGKILL");
+    }
+  }
+}
+
+// server/routes/admin.ts
+var adminRouter = Router();
+adminRouter.use(requireAdmin);
+adminRouter.get("/overview", async (_req, res) => {
+  const txRows = db.prepare(
+    `SELECT t.*, u.name AS user_name, u.email AS user_email
+       FROM transactions t
+       JOIN users u ON u.id = t.user_id
+       ORDER BY t.created_at DESC
+       LIMIT 40`
+  ).all();
+  const orderRows = db.prepare(
+    `SELECT o.*, u.name AS user_name, u.email AS user_email
+       FROM owned_orders o
+       JOIN users u ON u.id = o.user_id
+       ORDER BY o.updated_at DESC
+       LIMIT 40`
+  ).all();
+  const jobRows = db.prepare(
+    `SELECT j.*, u.email AS user_email
+       FROM render_jobs j
+       JOIN users u ON u.id = j.user_id
+       ORDER BY j.created_at DESC
+       LIMIT 30`
+  ).all();
+  const statsRow = db.prepare(
+    `SELECT
+        COALESCE(SUM(CASE WHEN status = 'LUNAS' THEN total_paid ELSE 0 END), 0) AS total_revenue,
+        COUNT(CASE WHEN status = 'LUNAS' THEN 1 END) AS paid_count
+       FROM transactions`
+  ).get();
+  const userCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get();
+  const completedRendersRow = db.prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`).get();
+  const ffmpegAvailable = await checkFfmpegAvailable();
+  const qrisMeta = getConfiguredQrisMeta();
+  res.json({
+    kpis: {
+      totalRevenue: Number(statsRow?.total_revenue ?? 0),
+      paidTransactions: Number(statsRow?.paid_count ?? 0),
+      totalUsers: Number(userCountRow?.cnt ?? 0),
+      totalOwnedOrders: orderRows.length,
+      completedRenders: Number(completedRendersRow?.cnt ?? 0)
+    },
+    health: {
+      ok: true,
+      db: "sqlite",
+      remotionAvailable: isRemotionAvailable(),
+      remotionProjectDir: REMOTION_PROJECT_DIR,
+      bundleReady: isBundleReady(),
+      ffmpegAvailable,
+      paymentProvider: PAYMENT_PROVIDER,
+      qrisMerchantName: qrisMeta.merchantName,
+      qrisNmid: qrisMeta.nmid,
+      renderEngine: RENDER_ENGINE,
+      telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+      activeRenderJobId: getActiveRenderJobId()
+    },
+    transactions: txRows.map((row) => ({
+      ...mapTransactionRow(row),
+      userName: String(row.user_name),
+      userEmail: String(row.user_email)
+    })),
+    ownedOrders: orderRows.map((row) => ({
+      ...mapOwnedOrderRow(row),
+      userName: String(row.user_name),
+      userEmail: String(row.user_email)
+    })),
+    renderJobs: jobRows.map((row) => ({
+      ...mapRenderJobRow(row),
+      userEmail: String(row.user_email)
+    }))
+  });
+});
+adminRouter.post("/transactions/:txId/approve", (req, res) => {
+  const settled = settleTransactionAndUnlock(req.params.txId);
+  if (!settled) {
+    res.status(404).json({ error: "Transaksi tidak ditemukan." });
+    return;
+  }
+  res.json({ transaction: settled });
+});
+adminRouter.post("/orders/:orderId/grant-quota", (req, res) => {
+  const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
+  const row = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(req.params.orderId);
+  if (!row) {
+    res.status(404).json({ error: "Order tidak ditemukan." });
+    return;
+  }
+  db.prepare(
+    `UPDATE owned_orders
+     SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
+     WHERE order_id = ?`
+  ).run(amount, amount, (/* @__PURE__ */ new Date()).toISOString(), req.params.orderId);
+  const updated = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(req.params.orderId);
+  res.json({ order: mapOwnedOrderRow(updated) });
+});
+adminRouter.post("/remotion/prebuild-bundle", async (req, res) => {
+  try {
+    const force = Boolean(req.body?.force);
+    await ensureRemotionBundle(force);
+    res.json({ ok: true, bundleReady: isBundleReady() });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal build Remotion bundle."
+    });
+  }
+});
+
+// server/routes/auth.ts
+import crypto4 from "node:crypto";
+import { Router as Router2 } from "express";
+var authRouter = Router2();
+var COOKIE_OPTIONS = {
+  httpOnly: true,
+  sameSite: "lax",
+  secure: process.env.NODE_ENV === "production" || process.env.RENDER === "true" || Boolean(process.env.VERCEL),
+  path: "/",
+  maxAge: 7 * 24 * 60 * 60 * 1e3
+};
+authRouter.get("/me", (req, res) => {
+  res.json({ user: req.user ?? null });
+});
+authRouter.post("/register", (req, res) => {
+  const name = String(req.body?.name ?? "").trim();
+  const email = String(req.body?.email ?? "").trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  if (!name || !email || !email.includes("@")) {
+    res.status(400).json({ error: "Nama dan email yang valid wajib diisi." });
+    return;
+  }
+  if (password.length < 6) {
+    res.status(400).json({ error: "Password minimal 6 karakter." });
+    return;
+  }
+  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+  if (existing) {
+    res.status(409).json({ error: "Email sudah terdaftar. Silakan masuk." });
+    return;
+  }
+  const id = `usr_${crypto4.randomBytes(6).toString("hex")}`;
+  const initials = makeInitials(name);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
+     VALUES (?, ?, ?, ?, 'user', ?, ?)`
+  ).run(id, name, email, hashPassword(password), initials, now);
+  const token = createSessionForUser(id);
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+  res.json({ user: mapUserRow(userRow) });
+});
+authRouter.post("/login", (req, res) => {
+  const email = String(req.body?.email ?? "").trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  if (!email || !password) {
+    res.status(400).json({ error: "Email dan password wajib diisi." });
+    return;
+  }
+  const userRow = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+  if (!userRow || !verifyPassword(password, String(userRow.password_hash))) {
+    res.status(401).json({ error: "Email atau password salah." });
+    return;
+  }
+  const token = createSessionForUser(String(userRow.id));
+  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+  res.json({ user: mapUserRow(userRow) });
+});
+authRouter.post("/demo", (req, res) => {
+  const account = req.body?.account === "admin" ? "admin" : "user";
+  const targetEmail = account === "admin" ? "admin@nishiro.studio" : "kreator@nishiro.studio";
+  const userRow = db.prepare("SELECT * FROM users WHERE email = ?").get(targetEmail);
+  if (!userRow) {
+    res.status(404).json({ error: "Akun demo tidak ditemukan." });
+    return;
+  }
+  const token = createSessionForUser(String(userRow.id));
+  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+  res.json({ user: mapUserRow(userRow) });
+});
+authRouter.post("/logout", (req, res) => {
+  if (req.sessionToken) {
+    db.prepare("DELETE FROM sessions WHERE token = ?").run(req.sessionToken);
+  }
+  res.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
+  res.json({ ok: true });
+});
+
+// server/routes/cloud.ts
+import crypto5 from "node:crypto";
+import fs3 from "node:fs";
+import path4 from "node:path";
+import { Router as Router3 } from "express";
+import multer from "multer";
+var cloudRouter = Router3();
+var uploadMedia = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const orderId = String(req.body?.orderId || req.query?.orderId || "misc").replace(
+        /[^a-zA-Z0-9_-]/g,
+        ""
+      );
+      const dir = path4.join(ORDERS_STORAGE_DIR, orderId, "media");
+      fs3.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+      const slotKey = String(req.body?.slotKey || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
+      const ext = path4.extname(file.originalname) || ".jpg";
+      cb(null, `${slotKey}_${Date.now()}${ext}`);
+    }
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 }
+});
+function getAuthorizedOrder(orderId, userId, isAdmin) {
+  const row = isAdmin ? db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId) : db.prepare("SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?").get(orderId, userId);
+  return row;
+}
+cloudRouter.get("/order/:orderId", requireAuth, (req, res) => {
+  const row = getAuthorizedOrder(
+    String(req.params.orderId),
+    req.user.id,
+    req.user.role === "admin"
+  );
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  res.json({ order: mapOwnedOrderRow(row) });
+});
+cloudRouter.post("/save-config", requireAuth, (req, res) => {
+  const orderId = String(req.body?.orderId ?? "");
+  const config = req.body?.config;
+  if (!orderId || !config) {
+    res.status(400).json({ error: "orderId dan config wajib dikirim." });
+    return;
+  }
+  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
+    JSON.stringify(config),
+    now,
+    orderId
+  );
+  const updated = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
+  res.json({ order: mapOwnedOrderRow(updated) });
+});
+cloudRouter.post("/upload-photo", requireAuth, uploadMedia.single("file"), (req, res) => {
+  const orderId = String(req.body?.orderId ?? "");
+  const slotKey = String(req.body?.slotKey ?? "");
+  if (!orderId || !slotKey || !req.file) {
+    res.status(400).json({ error: "orderId, slotKey, dan file foto wajib diisi." });
+    return;
+  }
+  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const publicUrl = `/storage/orders/${safeOrderId}/media/${req.file.filename}`;
+  res.json({ url: publicUrl, slotKey });
+});
+cloudRouter.post("/save-sticker-mask", requireAuth, (req, res) => {
+  const orderId = String(req.body?.orderId ?? "");
+  const slotKey = String(req.body?.slotKey ?? "").replace(/[^a-zA-Z0-9_-]/g, "");
+  const dataUrl = String(req.body?.dataUrl ?? "");
+  if (!orderId || !slotKey || !dataUrl.startsWith("data:image/png;base64,")) {
+    res.status(400).json({ error: "Format PNG sticker tidak valid." });
+    return;
+  }
+  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const dir = path4.join(ORDERS_STORAGE_DIR, safeOrderId, "stickers");
+  fs3.mkdirSync(dir, { recursive: true });
+  const filename = `${slotKey}_${Date.now()}.png`;
+  const b64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+  fs3.writeFileSync(path4.join(dir, filename), Buffer.from(b64, "base64"));
+  res.json({ url: `/storage/orders/${safeOrderId}/stickers/${filename}`, slotKey });
+});
+cloudRouter.post("/upload-audio", requireAuth, uploadMedia.single("file"), (req, res) => {
+  const orderId = String(req.body?.orderId ?? "");
+  if (!orderId || !req.file) {
+    res.status(400).json({ error: "orderId dan file audio wajib diisi." });
+    return;
+  }
+  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
+  res.json({
+    url: `/storage/orders/${safeOrderId}/media/${req.file.filename}`,
+    fileName: req.file.originalname
+  });
+});
+cloudRouter.post("/preview-still", requireAuth, async (req, res) => {
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    const slug = String(req.body?.slug ?? "");
+    const timeSec = Number(req.body?.timeSec ?? 0);
+    const config = req.body?.config;
+    const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+    if (!row || !config) {
+      res.status(404).json({ error: "Order atau config tidak ditemukan." });
+      return;
+    }
+    const result = await renderRemotionStill({ orderId, slug, timeSec, config });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal merender preview frame Remotion."
+    });
+  }
+});
+cloudRouter.post("/render", requireAuth, (req, res) => {
+  const orderId = String(req.body?.orderId ?? "");
+  const slug = String(req.body?.slug ?? "");
+  const testClip = Boolean(req.body?.testClip);
+  const config = req.body?.config;
+  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  if (!row) {
+    res.status(404).json({ error: "Order preset tidak ditemukan." });
+    return;
+  }
+  if (Number(row.remaining_quota) <= 0) {
+    res.status(402).json({ error: "Kuota render habis. Silakan top-up +5 kuota." });
+    return;
+  }
+  const offer = getOfferBySlug(slug);
+  const schema = getSchemaBySlug(slug);
+  if (!offer || !schema) {
+    res.status(400).json({ error: "Preset tidak valid." });
+    return;
+  }
+  const activeConfig = config ?? JSON.parse(String(row.config_json));
+  db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
+    JSON.stringify(activeConfig),
+    (/* @__PURE__ */ new Date()).toISOString(),
+    orderId
+  );
+  const chosenPreset = schema.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema.renderPresets[0];
+  const engine = REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? "remotion" : "ffmpeg";
+  const totalFrames = testClip ? Math.min(offer.totalFrames, 300) : offer.totalFrames;
+  const resolutionLabel = testClip ? "Tes Cepat 5 Detik (540p)" : chosenPreset?.resolution ?? `${offer.width} \xD7 ${offer.height}`;
+  const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
+  const jobId = `job_${Date.now()}_${crypto5.randomBytes(3).toString("hex")}`;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    `INSERT INTO render_jobs (
+      id, order_id, user_id, slug, preset_name, engine, resolution, fps_label,
+      render_preset_id, test_clip, status, progress, stage, current_frame, total_frames, eta_sec, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 'Menunggu antrean worker...', 0, ?, 20, ?)`
+  ).run(
+    jobId,
+    orderId,
+    String(row.user_id),
+    slug,
+    offer.name,
+    engine,
+    resolutionLabel,
+    fpsLabel,
+    activeConfig.renderPresetId,
+    testClip ? 1 : 0,
+    totalFrames,
+    now
+  );
+  enqueueRenderJob(jobId);
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  res.json({ job: mapRenderJobRow(jobRow) });
+});
+cloudRouter.get("/jobs/:jobId", requireAuth, (req, res) => {
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
+  if (!jobRow) {
+    res.status(404).json({ error: "Job render tidak ditemukan." });
+    return;
+  }
+  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
+    res.status(403).json({ error: "Tidak memiliki akses ke job ini." });
+    return;
+  }
+  res.json({ job: mapRenderJobRow(jobRow) });
+});
+cloudRouter.post("/jobs/:jobId/cancel", requireAuth, (req, res) => {
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
+  if (!jobRow) {
+    res.status(404).json({ error: "Job render tidak ditemukan." });
+    return;
+  }
+  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
+    res.status(403).json({ error: "Tidak memiliki akses ke job ini." });
+    return;
+  }
+  const jobId = String(req.params.jobId);
+  cancelRenderJob(jobId);
+  const updated = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  res.json({ job: mapRenderJobRow(updated) });
+});
+cloudRouter.get("/jobs/:jobId/download", requireAuth, (req, res) => {
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
+  if (!jobRow || !jobRow.output_file) {
+    res.status(404).json({ error: "File render belum tersedia." });
+    return;
+  }
+  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
+    res.status(403).json({ error: "Tidak memiliki akses ke file ini." });
+    return;
+  }
+  const filePath = path4.join(RENDERS_STORAGE_DIR, String(jobRow.output_file));
+  if (!fs3.existsSync(filePath)) {
+    res.status(404).json({ error: "File MP4 tidak ditemukan di server." });
+    return;
+  }
+  const downloadName = `${String(jobRow.slug)}-${String(jobRow.id)}.mp4`;
+  res.download(filePath, downloadName);
+});
+cloudRouter.post("/webhook/render-complete", (req, res) => {
+  const expectedSecret = RENDER_WEBHOOK_SECRET || "dev-webhook-secret";
+  const providedSecret = String(req.headers["x-webhook-secret"] || "");
+  if (providedSecret !== expectedSecret) {
+    res.status(401).json({ error: "Webhook secret tidak valid." });
+    return;
+  }
+  const jobId = String(req.body?.jobId || "");
+  const status = String(req.body?.status || "completed");
+  const videoUrl = String(req.body?.videoUrl || "");
+  const errorMessage = req.body?.errorMessage ? String(req.body.errorMessage) : null;
+  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  if (!jobRow) {
+    res.status(404).json({ error: "Render job tidak ditemukan." });
+    return;
+  }
+  if (status === "failed") {
+    db.prepare(
+      `UPDATE render_jobs SET status = 'failed', stage = 'Cloud worker gagal \u2014 kuota aman', error_message = ?, eta_sec = 0 WHERE id = ?`
+    ).run(errorMessage || "Cloud render gagal", jobId);
+    res.json({ ok: true, status: "failed" });
+    return;
+  }
+  if (!videoUrl) {
+    res.status(400).json({ error: "videoUrl wajib diisi saat completed." });
+    return;
+  }
+  const wasCompleted = String(jobRow.status) === "completed";
+  const expiresAt = new Date(Date.now() + BRAND_CONFIG.retentionHours * 60 * 60 * 1e3).toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      `UPDATE render_jobs
+       SET status = 'completed', progress = 100, stage = 'Selesai di Cloud Worker \u2014 siap diunduh',
+           current_frame = total_frames, eta_sec = 0, output_file = ?, expires_at = ?
+       WHERE id = ?`
+    ).run(videoUrl, expiresAt, jobId);
+    if (!wasCompleted) {
+      db.prepare(
+        `UPDATE owned_orders
+         SET remaining_quota = MAX(0, remaining_quota - 1), updated_at = ?
+         WHERE order_id = ?`
+      ).run((/* @__PURE__ */ new Date()).toISOString(), String(jobRow.order_id));
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    res.status(500).json({ error: err instanceof Error ? err.message : "Gagal update webhook." });
+    return;
+  }
+  res.json({ ok: true, status: "completed" });
+});
+
+// server/routes/payments.ts
+import crypto6 from "node:crypto";
+import { Router as Router4 } from "express";
+
+// server/services/notifier.ts
+async function sendTelegramText(text) {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
+    return { sent: false, skipped: true };
+  }
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${encodeURIComponent(TELEGRAM_BOT_TOKEN)}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: TELEGRAM_CHAT_ID,
+          text
+        }),
+        signal: AbortSignal.timeout(5e3)
+      }
+    );
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      return { sent: false, error: `Telegram HTTP ${res.status}: ${body.slice(0, 120)}` };
+    }
+    return { sent: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[notifier] Telegram notification skipped: ${message}`);
+    return { sent: false, error: message };
+  }
+}
+async function notifyNewQrisOrder(params) {
+  const amountFmt = `Rp ${Math.round(params.totalPaid).toLocaleString("id-ID")}`;
+  const text = [
+    `[NISHIRO STUDIO] Invoice QRIS Baru`,
+    `Kode: ${params.txCode}`,
+    `Merchant: ${params.merchantName}`,
+    `Total: ${amountFmt}`,
+    `Pembeli: ${params.customerName} (${params.customerEmail})`,
+    `Item: ${params.itemsSummary}`,
+    `Status: MENUNGGU TRANSFER QRIS`
+  ].join("\n");
+  return sendTelegramText(text);
+}
+async function notifyRrnClaim(params) {
+  const amountFmt = `Rp ${Math.round(params.totalPaid).toLocaleString("id-ID")}`;
+  const text = [
+    `[NISHIRO STUDIO] Klaim Bukti Bayar / RRN`,
+    `Kode: ${params.txCode}`,
+    `RRN / Ref: ${params.rrn}`,
+    `Nominal: ${amountFmt}`,
+    `Pembeli: ${params.customerEmail}`,
+    `Aksi: Cek mutasi QRIS di GoPay Merchant & setujui di Dashboard Admin.`
+  ].join("\n");
+  return sendTelegramText(text);
+}
+
+// server/routes/payments.ts
+var paymentsRouter = Router4();
+paymentsRouter.get("/stats", (_req, res) => {
+  const counts = {};
+  for (const item of TEMPLATE_CATALOG) {
+    counts[item.slug] = item.soldCount;
+  }
+  const paidRows = db.prepare(`SELECT items_json FROM transactions WHERE status = 'LUNAS' AND type = 'preset'`).all();
+  for (const row of paidRows) {
+    try {
+      const items = JSON.parse(String(row.items_json));
+      for (const item of items) {
+        if (typeof counts[item.slug] === "number") {
+          counts[item.slug] += 1;
+        }
+      }
+    } catch {
+    }
+  }
+  res.json({ soldCounts: counts });
+});
+paymentsRouter.get("/orders", requireAuth, (req, res) => {
+  const userId = req.user.id;
+  const orderRows = db.prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`).all(userId);
+  const txRows = db.prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`).all(userId);
+  res.json({
+    ownedOrders: orderRows.map(mapOwnedOrderRow),
+    transactions: txRows.map(mapTransactionRow)
+  });
+});
+paymentsRouter.post("/qris", requireAuth, async (req, res) => {
+  try {
+    const user = req.user;
+    const type = req.body?.type === "quota" ? "quota" : "preset";
+    const promoCode = String(req.body?.promoCode ?? "").trim().toUpperCase();
+    const targetOrderId = req.body?.orderId ? String(req.body.orderId) : null;
+    let items = [];
+    let subtotal = 0;
+    let discount = 0;
+    if (type === "quota") {
+      if (!targetOrderId) {
+        res.status(400).json({ error: "orderId wajib diisi untuk top-up kuota." });
+        return;
+      }
+      const orderRow = db.prepare("SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?").get(targetOrderId, user.id);
+      if (!orderRow) {
+        res.status(404).json({ error: "Order preset tidak ditemukan." });
+        return;
+      }
+      const offer = getOfferBySlug(String(orderRow.slug));
+      subtotal = BRAND_CONFIG.topUpQuotaPrice;
+      items = [
+        {
+          slug: String(orderRow.slug),
+          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.order_id})`,
+          price: subtotal
+        }
+      ];
+    } else {
+      const slugs = Array.isArray(req.body?.slugs) ? req.body.slugs : [];
+      const uniqueSlugs = Array.from(new Set(slugs)).filter(Boolean);
+      for (const slug of uniqueSlugs) {
+        const offer = getOfferBySlug(slug);
+        if (offer && !offer.comingSoon) {
+          items.push({ slug: offer.slug, name: offer.name, price: offer.price });
+          subtotal += offer.price;
+        }
+      }
+      if (items.length === 0) {
+        res.status(400).json({ error: "Tidak ada preset valid yang dipilih." });
+        return;
+      }
+      if (promoCode === BRAND_CONFIG.promoCode) {
+        discount = Math.min(subtotal, BRAND_CONFIG.promoDiscount);
+      }
+    }
+    const uniqueCode = 100 + Math.floor(Math.random() * 800);
+    const totalPaid = Math.max(0, subtotal - discount) + uniqueCode;
+    const txId = `tx_${crypto6.randomBytes(6).toString("hex")}`;
+    const txCode = `NS-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const charge = await createQrisCharge({
+      txCode,
+      grossAmount: totalPaid,
+      customerEmail: user.email,
+      customerName: user.name,
+      items
+    });
+    db.prepare(
+      `INSERT INTO transactions (
+        id, code, user_id, type, target_order_id, items_json,
+        subtotal, discount, unique_code, total_paid, status,
+        provider, provider_ref, qr_string, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`
+    ).run(
+      txId,
+      txCode,
+      user.id,
+      type,
+      targetOrderId,
+      JSON.stringify(items),
+      subtotal,
+      discount,
+      uniqueCode,
+      totalPaid,
+      charge.provider,
+      charge.providerRef,
+      charge.qrString,
+      now
+    );
+    const txRow = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+    const mapped = mapTransactionRow(txRow);
+    void notifyNewQrisOrder({
+      txCode,
+      customerEmail: user.email,
+      customerName: user.name,
+      totalPaid,
+      itemsSummary: items.map((i) => i.name).join(", "),
+      merchantName: charge.merchantName || "NISHIRO_STORE"
+    });
+    res.json({
+      transaction: mapped,
+      qrImageUrl: charge.qrImageUrl ?? null,
+      merchantName: charge.merchantName ?? null,
+      nmid: charge.nmid ?? null,
+      allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal membuat tagihan QRIS."
+    });
+  }
+});
+paymentsRouter.get("/qris/:txId", requireAuth, (req, res) => {
+  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
+  if (!row) {
+    res.status(404).json({ error: "Transaksi tidak ditemukan." });
+    return;
+  }
+  const meta = getConfiguredQrisMeta();
+  res.json({
+    transaction: mapTransactionRow(row),
+    merchantName: meta.merchantName,
+    nmid: meta.nmid,
+    allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM
+  });
+});
+paymentsRouter.post("/qris/:txId/claim-rrn", requireAuth, (req, res) => {
+  const rrn = String(req.body?.rrn ?? "").trim();
+  if (rrn.length < 6) {
+    res.status(400).json({ error: "Masukkan minimal 6 digit nomor referensi (RRN)." });
+    return;
+  }
+  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
+  if (!row) {
+    res.status(404).json({ error: "Transaksi tidak ditemukan." });
+    return;
+  }
+  db.prepare("UPDATE transactions SET rrn_claim = ? WHERE id = ?").run(rrn, req.params.txId);
+  const updated = db.prepare("SELECT * FROM transactions WHERE id = ?").get(req.params.txId);
+  void notifyRrnClaim({
+    txCode: String(updated.code),
+    rrn,
+    customerEmail: req.user.email,
+    totalPaid: Number(updated.total_paid)
+  });
+  res.json({ transaction: mapTransactionRow(updated) });
+});
+paymentsRouter.post("/qris/:txId/confirm-sandbox", requireAuth, (req, res) => {
+  if (!ALLOW_SANDBOX_CONFIRM) {
+    res.status(403).json({
+      error: "Konfirmasi sandbox dinonaktifkan. Gunakan verifikasi RRN atau persetujuan Admin."
+    });
+    return;
+  }
+  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
+  if (!row) {
+    res.status(404).json({ error: "Transaksi tidak ditemukan." });
+    return;
+  }
+  const settled = settleTransactionAndUnlock(String(row.id));
+  res.json({ transaction: settled });
+});
+paymentsRouter.post("/webhook/midtrans", (req, res) => {
+  const {
+    order_id: orderId,
+    status_code: statusCode,
+    gross_amount: grossAmount,
+    signature_key: signatureKey,
+    transaction_status: txStatus
+  } = req.body ?? {};
+  if (!verifyMidtransSignature(String(orderId), String(statusCode), String(grossAmount), String(signatureKey))) {
+    res.status(403).json({ error: "Invalid signature" });
+    return;
+  }
+  if (txStatus === "settlement" || txStatus === "capture") {
+    const row = db.prepare("SELECT id FROM transactions WHERE code = ?").get(String(orderId));
+    if (row) {
+      settleTransactionAndUnlock(String(row.id));
+    }
+  }
+  res.json({ ok: true });
+});
+
+// server/routes/system.ts
+import { Router as Router5 } from "express";
+var systemRouter = Router5();
+systemRouter.get("/health", async (_req, res) => {
+  const ffmpegAvailable = await checkFfmpegAvailable();
+  const qrisMeta = getConfiguredQrisMeta();
+  res.json({
+    ok: true,
+    db: "sqlite",
+    remotionAvailable: isRemotionAvailable(),
+    remotionProjectDir: REMOTION_PROJECT_DIR,
+    bundleReady: isBundleReady(),
+    ffmpegAvailable,
+    paymentProvider: PAYMENT_PROVIDER,
+    qrisMerchantName: qrisMeta.merchantName,
+    qrisNmid: qrisMeta.nmid,
+    renderEngine: RENDER_ENGINE,
+    telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+    activeRenderJobId: getActiveRenderJobId()
+  });
+});
+
+// server/app.ts
+ensureServerDirectories();
+var app = express();
+app.set("trust proxy", 1);
+app.use(
+  cors({
+    origin: true,
+    credentials: true
+  })
+);
+app.use(cookieParser());
+app.use(express.json({ limit: "25mb" }));
+app.use(attachUser);
+app.use("/storage", express.static(STORAGE_DIR));
+app.use("/samples", express.static(SAMPLES_DIR));
+app.use("/previews", express.static(PREVIEWS_DIR));
+app.use("/api", systemRouter);
+app.use("/api/auth", authRouter);
+app.use("/api/payments", paymentsRouter);
+app.use("/api/cloud", cloudRouter);
+app.use("/api/admin", adminRouter);
+if (!IS_SERVERLESS && fs4.existsSync(path5.join(DIST_DIR, "index.html"))) {
+  app.use(express.static(DIST_DIR));
+  app.get("*", (req, res, next) => {
+    if (req.path.startsWith("/api/") || req.path.startsWith("/storage/")) {
+      return next();
+    }
+    res.sendFile(path5.join(DIST_DIR, "index.html"));
+  });
+}
+var app_default = app;
+export {
+  app,
+  app_default as default
+};
