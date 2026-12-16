@@ -36,15 +36,12 @@ function normalizeHash(raw: string): string {
 function loadCart(): string[] {
   try {
     const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return ['sticker-beat-drop'];
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return (parsed as string[]).filter((slug) => {
-      const offer = getOfferBySlug(slug);
-      return Boolean(offer && !offer.comingSoon);
-    });
+    return (parsed as string[]).filter((slug) => typeof slug === 'string' && slug.trim().length > 0);
   } catch {
-    return ['sticker-beat-drop'];
+    return [];
   }
 }
 
@@ -97,6 +94,10 @@ export function App() {
       setSoldCounts(st.soldCounts);
       if (cat && Array.isArray(cat.presets)) {
         setCatalog(cat.presets);
+        const activeSlugs = new Set(
+          cat.presets.filter((p) => !p.comingSoon).map((p) => p.slug)
+        );
+        setCart((prev) => prev.filter((slug) => activeSlugs.has(slug)));
       }
     } catch {
       setHealth(null);

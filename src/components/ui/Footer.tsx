@@ -74,7 +74,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-4 text-[#546656]">
                   <span>STORAGE</span>
-                  <span>SQLITE + SERVER</span>
+                  <span>SUPABASE + CLOUD</span>
                 </div>
               </div>
 
@@ -92,7 +92,14 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
 
           <div className="mt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-t border-[#C6C6BE] pt-4 font-mono-tech text-[11px] text-[#7E8087]">
             <span>© {new Date().getFullYear()} {BRAND_CONFIG.name} — All Preset Modules</span>
-            <span>BUILT FOR SHORT-FORM MOTION CREATORS</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <a href="/privacy.html" className="hover:text-[#FF4D00]">
+                Kebijakan Privasi
+              </a>
+              <a href="/terms.html" className="hover:text-[#FF4D00]">
+                Syarat &amp; Ketentuan
+              </a>
+            </div>
           </div>
         </div>
       </div>

@@ -135,14 +135,14 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
       createdAt: now,
     });
 
-    void notifyNewQrisOrder({
+    await notifyNewQrisOrder({
       txCode,
       customerEmail: user.email,
       customerName: user.name,
       totalPaid,
       itemsSummary: items.map((i) => i.name).join(', '),
       merchantName: charge.merchantName || 'NISHIRO_STORE',
-    });
+    }).catch(() => {});
 
     res.json({
       transaction: mapped,
@@ -193,12 +193,12 @@ paymentsRouter.post('/qris/:txId/claim-rrn', requireAuth, async (req, res) => {
       return;
     }
 
-    void notifyRrnClaim({
+    await notifyRrnClaim({
       txCode: updated.code,
       rrn,
       customerEmail: req.user!.email,
       totalPaid: updated.totalPaid,
-    });
+    }).catch(() => {});
 
     const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...cleanTx } = updated;
     res.json({ transaction: cleanTx });
