@@ -195,6 +195,20 @@ export function normalizePresetPayload(
       input.hasStickerAI !== undefined ? Boolean(input.hasStickerAI) : builtIn?.hasStickerAI,
     comingSoon: input.comingSoon !== undefined ? Boolean(input.comingSoon) : false,
     promoEndIso: input.promoEndIso ?? builtIn?.promoEndIso,
+    productType:
+      input.productType === 'digital_file'
+        ? 'digital_file'
+        : input.productType === 'cloud_editor'
+          ? 'cloud_editor'
+          : builtIn?.productType ?? 'cloud_editor',
+    downloadUrl:
+      typeof input.downloadUrl === 'string'
+        ? input.downloadUrl.trim()
+        : builtIn?.downloadUrl ?? '',
+    downloadInstructions:
+      typeof input.downloadInstructions === 'string'
+        ? input.downloadInstructions.trim()
+        : builtIn?.downloadInstructions ?? '',
   };
 }
 

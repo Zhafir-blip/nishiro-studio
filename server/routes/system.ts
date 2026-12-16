@@ -41,7 +41,12 @@ systemRouter.get('/health', async (_req, res) => {
 
 systemRouter.get('/catalog', async (_req, res) => {
   try {
-    const presets = await listCatalog();
+    const rawPresets = await listCatalog();
+    // Never expose private digital downloadUrl to unauthenticated public catalog visitors
+    const presets = rawPresets.map(({ downloadUrl, ...rest }) => ({
+      ...rest,
+      hasDownloadFile: Boolean(downloadUrl),
+    }));
     res.json({
       presets,
       storageMode: isSupabaseConfigured() ? 'supabase' : 'local',

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
 import { TEMPLATE_CATALOG } from '../data/catalog';
+import { getSchemaOrFallback } from '../data/schemas';
 import type { TemplateOffer } from '../types/preset';
 
 interface LandingViewProps {
@@ -23,39 +24,6 @@ interface LandingViewProps {
   soldCounts?: Record<string, number>;
   onNavigate: (hash: string) => void;
 }
-
-const DECK_CHANNELS = [
-  {
-    code: 'CH-01',
-    short: 'INTRO',
-    slug: 'teh-hijau-edit',
-    video: '/previews/teh-hijau-edit.mp4',
-    poster: '/previews/teh-hijau-edit.jpg',
-    duration: 20,
-    totalFrames: 1200,
-    startSec: 0,
-  },
-  {
-    code: 'CH-02',
-    short: 'POLAROID',
-    slug: 'teh-hijau-edit',
-    video: '/previews/teh-hijau-edit.mp4',
-    poster: '/previews/teh-hijau-edit.jpg',
-    duration: 20,
-    totalFrames: 1200,
-    startSec: 10.6,
-  },
-  {
-    code: 'CH-03',
-    short: 'DIGICAM',
-    slug: 'teh-hijau-edit',
-    video: '/previews/teh-hijau-edit.mp4',
-    poster: '/previews/teh-hijau-edit.jpg',
-    duration: 20,
-    totalFrames: 1200,
-    startSec: 15.4,
-  },
-];
 
 const FAQ_ITEMS = [
   {
@@ -83,17 +51,54 @@ const FAQ_ITEMS = [
 export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, onNavigate }) => {
   const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
   const firstOffer =
-    activeCatalog.find((o) => o.slug === 'teh-hijau-edit') ?? activeCatalog[0];
+    activeCatalog.find((o) => !o.comingSoon) ?? activeCatalog[0] ?? TEMPLATE_CATALOG[0];
 
-  const channels = DECK_CHANNELS.map((ch) => ({
-    ...ch,
-    slug: firstOffer?.slug ?? ch.slug,
-    video: firstOffer?.previewVideo ?? ch.video,
-    poster: firstOffer?.posterImage ?? ch.poster,
-    duration: firstOffer?.durationSec ?? ch.duration,
-    totalFrames: firstOffer?.totalFrames ?? ch.totalFrames,
-    startSec: Math.min(ch.startSec, Math.max(0, (firstOffer?.durationSec ?? ch.duration) - 2)),
-  }));
+  const firstSchema = getSchemaOrFallback(firstOffer);
+  const pickedScenes = (() => {
+    const sc = firstSchema.scenes;
+    if (sc.length >= 3) {
+      return [sc[0], sc[Math.floor(sc.length / 2)], sc[sc.length - 1]];
+    }
+    if (sc.length > 0) return sc;
+    return [
+      { id: 'c1', code: 'CH-01', label: 'OPENING', timeSec: 0, description: '' },
+      {
+        id: 'c2',
+        code: 'CH-02',
+        label: 'HIGHLIGHT',
+        timeSec: Math.round(firstOffer.durationSec * 0.45),
+        description: '',
+      },
+      {
+        id: 'c3',
+        code: 'CH-03',
+        label: 'OUTRO',
+        timeSec: Math.max(0, Math.round(firstOffer.durationSec * 0.78)),
+        description: '',
+      },
+    ];
+  })();
+
+  const channels = pickedScenes.map((scene, idx) => {
+    const shortWord =
+      scene.label
+        .replace(/[^a-zA-Z0-9 ]+/g, ' ')
+        .trim()
+        .split(/\s+/)[0]
+        ?.slice(0, 9)
+        .toUpperCase() || `PART ${idx + 1}`;
+    return {
+      code: `CH-0${idx + 1}`,
+      short: shortWord,
+      slug: firstOffer.slug,
+      isDigital: firstOffer.productType === 'digital_file',
+      video: firstOffer.previewVideo,
+      poster: firstOffer.posterImage,
+      duration: firstOffer.durationSec,
+      totalFrames: firstOffer.totalFrames,
+      startSec: Math.min(scene.timeSec, Math.max(0, firstOffer.durationSec - 2)),
+    };
+  });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [channelIdx, setChannelIdx] = useState(0);
@@ -356,10 +361,14 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, o
                   </button>
                   <button
                     type="button"
-                    onClick={() => onNavigate(`#video/${channel.slug}/editor`)}
+                    onClick={() =>
+                      onNavigate(
+                        channel.isDigital ? `#video/${channel.slug}` : `#video/${channel.slug}/editor`
+                      )
+                    }
                     className="keycap px-3.5 py-2 text-xs font-bold"
                   >
-                    <span>Coba Edit ↗</span>
+                    <span>{channel.isDigital ? 'Lihat Detail ↗' : 'Coba Edit ↗'}</span>
                   </button>
                 </div>
               </div>
@@ -440,13 +449,15 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, o
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`#video/${item.slug}/editor`)}
-                      className="keycap px-3 py-2 text-xs font-bold"
-                    >
-                      Intip Editor
-                    </button>
+                    {item.productType !== 'digital_file' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`#video/${item.slug}/editor`)}
+                        className="keycap px-3 py-2 text-xs font-bold"
+                      >
+                        Intip Editor
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onNavigate(`#video/${item.slug}`)}

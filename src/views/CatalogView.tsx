@@ -201,7 +201,7 @@ const CatalogCard: React.FC<{
               </span>
             </div>
             <span className="font-mono-tech text-[10px] font-bold text-[#585A60]">
-              +{offer.defaultQuota}× RENDER
+              {offer.productType === 'digital_file' ? 'FILE PRESET' : `+${offer.defaultQuota}× RENDER`}
             </span>
           </div>
 
@@ -214,20 +214,32 @@ const CatalogCard: React.FC<{
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => onNavigate(`#video/${offer.slug}/editor`)}
+                onClick={() =>
+                  onNavigate(
+                    offer.productType === 'digital_file'
+                      ? `#video/${offer.slug}`
+                      : `#video/${offer.slug}/editor`
+                  )
+                }
                 className="keycap py-2.5 text-xs font-bold"
               >
-                Intip Editor ↗
+                {offer.productType === 'digital_file' ? 'Lihat Detail ↗' : 'Intip Editor ↗'}
               </button>
 
               {ownedOrder ? (
                 <button
                   type="button"
-                  onClick={() => onNavigate(`#edit/${ownedOrder.orderId}/${offer.slug}`)}
+                  onClick={() =>
+                    onNavigate(
+                      offer.productType === 'digital_file'
+                        ? '#template-saya'
+                        : `#edit/${ownedOrder.orderId}/${offer.slug}`
+                    )
+                  }
                   className="keycap-dark py-2.5 text-xs font-bold"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-[#00A859]" />
-                  <span>Buka Studio</span>
+                  <span>{offer.productType === 'digital_file' ? 'Akses File' : 'Buka Studio'}</span>
                 </button>
               ) : inCart ? (
                 <button

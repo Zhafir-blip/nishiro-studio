@@ -209,7 +209,9 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
                   {formatRupiah(offer.price)}
                 </span>
                 <span className="block font-mono-tech text-[11px] font-bold text-[#00A859]">
-                  TERMASUK {offer.defaultQuota}× KUOTA RENDER
+                  {offer.productType === 'digital_file'
+                    ? 'AKSES FILE / LINK INSTAN SETELAH LUNAS'
+                    : `TERMASUK ${offer.defaultQuota}× KUOTA RENDER`}
                 </span>
               </div>
             </div>
@@ -237,11 +239,21 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
               {owned ? (
                 <button
                   type="button"
-                  onClick={() => onNavigate(`#edit/${owned.orderId}/${offer.slug}`)}
+                  onClick={() =>
+                    onNavigate(
+                      offer.productType === 'digital_file'
+                        ? '#template-saya'
+                        : `#edit/${owned.orderId}/${offer.slug}`
+                    )
+                  }
                   className="keycap-primary px-6 py-3 text-sm font-bold"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>Buka Studio Editor (Sisa {owned.remainingQuota} Kuota)</span>
+                  <span>
+                    {offer.productType === 'digital_file'
+                      ? 'Unduh File di Template Saya ↗'
+                      : `Buka Studio Editor (Sisa ${owned.remainingQuota} Kuota)`}
+                  </span>
                 </button>
               ) : (
                 <>
@@ -274,13 +286,15 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={() => onNavigate(`#video/${offer.slug}/editor`)}
-                className="keycap px-5 py-3 text-sm font-bold"
-              >
-                <span>Intip Studio Editor ↗</span>
-              </button>
+              {offer.productType !== 'digital_file' && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(`#video/${offer.slug}/editor`)}
+                  className="keycap px-5 py-3 text-sm font-bold"
+                >
+                  <span>Intip Studio Editor ↗</span>
+                </button>
+              )}
             </div>
           </div>
 

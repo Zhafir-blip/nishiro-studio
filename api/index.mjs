@@ -1135,7 +1135,10 @@ function normalizePresetPayload(input) {
     pills,
     hasStickerAI: input.hasStickerAI !== void 0 ? Boolean(input.hasStickerAI) : builtIn?.hasStickerAI,
     comingSoon: input.comingSoon !== void 0 ? Boolean(input.comingSoon) : false,
-    promoEndIso: input.promoEndIso ?? builtIn?.promoEndIso
+    promoEndIso: input.promoEndIso ?? builtIn?.promoEndIso,
+    productType: input.productType === "digital_file" ? "digital_file" : input.productType === "cloud_editor" ? "cloud_editor" : builtIn?.productType ?? "cloud_editor",
+    downloadUrl: typeof input.downloadUrl === "string" ? input.downloadUrl.trim() : builtIn?.downloadUrl ?? "",
+    downloadInstructions: typeof input.downloadInstructions === "string" ? input.downloadInstructions.trim() : builtIn?.downloadInstructions ?? ""
   };
 }
 async function upsertCatalogPreset(offer) {
@@ -4175,11 +4178,24 @@ paymentsRouter.get("/orders", requireAuth, async (req, res) => {
   try {
     const user = req.user;
     await ensureUserPersisted(user);
-    const [ownedOrders, transactions] = await Promise.all([
+    const [ownedOrders, transactions, catalog] = await Promise.all([
       listOwnedOrdersForUser(user.id),
-      listTransactionsForUser(user.id)
+      listTransactionsForUser(user.id),
+      listCatalog()
     ]);
-    res.json({ ownedOrders, transactions });
+    const catalogBySlug = new Map(catalog.map((p) => [p.slug, p]));
+    const enrichedOrders = ownedOrders.map((ord) => {
+      const offer = catalogBySlug.get(ord.slug);
+      if (offer?.productType === "digital_file") {
+        return {
+          ...ord,
+          digitalDownloadUrl: offer.downloadUrl || void 0,
+          digitalInstructions: offer.downloadInstructions || void 0
+        };
+      }
+      return ord;
+    });
+    res.json({ ownedOrders: enrichedOrders, transactions });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal memuat riwayat pesanan."
@@ -4404,7 +4420,11 @@ systemRouter.get("/health", async (_req, res) => {
 });
 systemRouter.get("/catalog", async (_req, res) => {
   try {
-    const presets = await listCatalog();
+    const rawPresets = await listCatalog();
+    const presets = rawPresets.map(({ downloadUrl, ...rest }) => ({
+      ...rest,
+      hasDownloadFile: Boolean(downloadUrl)
+    }));
     res.json({
       presets,
       storageMode: isSupabaseConfigured() ? "supabase" : "local"

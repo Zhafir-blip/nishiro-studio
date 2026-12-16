@@ -1,5 +1,7 @@
 export type AspectRatioKey = '9:16' | '4:5' | '16:9';
 
+export type ProductType = 'cloud_editor' | 'digital_file';
+
 export type EditorTabId = 'media' | 'text' | 'audio';
 
 export type EncoderColor = 'blue' | 'ochre' | 'mint' | 'orange';
@@ -32,6 +34,10 @@ export interface TemplateOffer {
   hasStickerAI?: boolean;
   comingSoon?: boolean;
   promoEndIso?: string;
+  productType?: ProductType;
+  downloadUrl?: string;
+  downloadInstructions?: string;
+  hasDownloadFile?: boolean;
 }
 
 export interface MediaSlotSchema {
@@ -144,6 +150,8 @@ export interface OwnedOrder {
   updatedAt: string;
   config: EditorConfigState;
   renderHistory: RenderJobRecord[];
+  digitalDownloadUrl?: string;
+  digitalInstructions?: string;
 }
 
 export interface TransactionRecord {

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
 import { api, type AdminOverviewResponse, type SoldBreakdownMap } from '../services/api';
-import type { AspectRatioKey, TemplateOffer } from '../types/preset';
+import type { AspectRatioKey, ProductType, TemplateOffer } from '../types/preset';
 
 interface AdminViewProps {
   onShowToast: (msg: string) => void;
@@ -51,6 +51,9 @@ interface PresetFormState {
   comingSoon: boolean;
   hasStickerAI: boolean;
   dualAspect: boolean;
+  productType: ProductType;
+  downloadUrl: string;
+  downloadInstructions: string;
 }
 
 const EMPTY_PRESET_FORM: PresetFormState = {
@@ -74,6 +77,9 @@ const EMPTY_PRESET_FORM: PresetFormState = {
   comingSoon: false,
   hasStickerAI: false,
   dualAspect: false,
+  productType: 'cloud_editor',
+  downloadUrl: '',
+  downloadInstructions: '',
 };
 
 function offerToFormState(offer: TemplateOffer): PresetFormState {
@@ -98,6 +104,9 @@ function offerToFormState(offer: TemplateOffer): PresetFormState {
     comingSoon: Boolean(offer.comingSoon),
     hasStickerAI: Boolean(offer.hasStickerAI),
     dualAspect: Boolean(offer.dualAspect),
+    productType: offer.productType === 'digital_file' ? 'digital_file' : 'cloud_editor',
+    downloadUrl: offer.downloadUrl ?? '',
+    downloadInstructions: offer.downloadInstructions ?? '',
   };
 }
 
@@ -114,7 +123,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [buildingBundle, setBuildingBundle] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
-  const [uploadingField, setUploadingField] = useState<'video' | 'poster' | null>(null);
+  const [uploadingField, setUploadingField] = useState<'video' | 'poster' | 'digital' | null>(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState<PresetFormState>(EMPTY_PRESET_FORM);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
@@ -220,17 +229,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const handleUploadMedia = async (field: 'video' | 'poster', file: File) => {
+  const handleUploadMedia = async (field: 'video' | 'poster' | 'digital', file: File) => {
     setUploadingField(field);
     setFormError('');
     try {
       const uploaded = await api.admin.uploadPresetMedia(file);
       setForm((prev) => ({
         ...prev,
-        ...(field === 'video' ? { previewVideo: uploaded.url } : { posterImage: uploaded.url }),
+        ...(field === 'video'
+          ? { previewVideo: uploaded.url }
+          : field === 'poster'
+            ? { posterImage: uploaded.url }
+            : { downloadUrl: uploaded.url }),
       }));
+      const label =
+        field === 'video'
+          ? 'Video preview'
+          : field === 'poster'
+            ? 'Thumbnail'
+            : 'File preset digital';
       onShowToast(
-        `${field === 'video' ? 'Video preview' : 'Thumbnail'} berhasil diupload (${
+        `${label} berhasil diupload (${
           uploaded.storage === 'supabase' ? 'Supabase' : 'Server Lokal'
         })!`
       );
@@ -266,6 +285,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setFormError('Durasi video harus antara 5 sampai 180 detik.');
       return;
     }
+    if (form.productType === 'digital_file' && !form.downloadUrl.trim()) {
+      setFormError('Untuk tipe Preset File / Link Digital, wajib isi link atau upload file preset dulu.');
+      return;
+    }
 
     setSavingPreset(true);
     try {
@@ -281,7 +304,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         price: numericPrice,
         originalPrice: numericOriginalPrice > numericPrice ? numericOriginalPrice : numericPrice,
         soldCount: Math.max(0, Math.round(Number(form.soldCount) || 0)),
-        defaultQuota: Math.max(1, Math.min(20, numericQuota)),
+        defaultQuota: form.productType === 'digital_file' ? 1 : Math.max(1, Math.min(20, numericQuota)),
         previewVideo: form.previewVideo.trim(),
         posterImage: form.posterImage.trim(),
         defaultAudio: form.defaultAudio.trim(),
@@ -293,6 +316,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         comingSoon: form.comingSoon,
         hasStickerAI: form.hasStickerAI,
         dualAspect: form.dualAspect,
+        productType: form.productType,
+        downloadUrl: form.downloadUrl.trim(),
+        downloadInstructions: form.downloadInstructions.trim(),
       });
       setPresets(res.presets);
       if (res.soldBreakdown) setSoldBreakdown(res.soldBreakdown);
@@ -748,6 +774,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 VIDEO #1
                               </span>
                             )}
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono-tech text-[9px] font-bold ${
+                                item.productType === 'digital_file'
+                                  ? 'bg-[#2E6BE6]/15 text-[#1F4FB2]'
+                                  : 'bg-[#18191B] text-[#C9D6C5]'
+                              }`}
+                            >
+                              {item.productType === 'digital_file' ? 'FILE DIGITAL' : 'CLOUD MP4'}
+                            </span>
                             {item.comingSoon && (
                               <span className="rounded bg-[#DCDCD4] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#585A60]">
                                 SEGERA
@@ -863,6 +898,98 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onSubmit={handleSavePreset}
                 className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"
               >
+                {/* Product Type Selector */}
+                <div className="module-well p-3.5 space-y-2.5">
+                  <span className="block font-mono-tech text-[10px] font-bold uppercase text-[#18191B]">
+                    TIPE PRODUK PRESET
+                  </span>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError('');
+                        setForm((p) => ({ ...p, productType: 'cloud_editor' }));
+                      }}
+                      className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                        form.productType === 'cloud_editor'
+                          ? 'border-[#FF4D00] bg-white ring-2 ring-[#FF4D00]/20'
+                          : 'border-[#C6C6BE] bg-[#FAF9F5] hover:border-[#9f9f96]'
+                      }`}
+                    >
+                      <span className="block font-display text-xs font-bold text-[#18191B]">
+                        Studio Editor Cloud MP4
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-[#585A60]">
+                        Pembeli ganti foto/teks/lagu di web &amp; render MP4 di cloud.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError('');
+                        setForm((p) => ({ ...p, productType: 'digital_file' }));
+                      }}
+                      className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                        form.productType === 'digital_file'
+                          ? 'border-[#2E6BE6] bg-white ring-2 ring-[#2E6BE6]/20'
+                          : 'border-[#C6C6BE] bg-[#FAF9F5] hover:border-[#9f9f96]'
+                      }`}
+                    >
+                      <span className="block font-display text-xs font-bold text-[#18191B]">
+                        Preset File / Link Digital
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-[#585A60]">
+                        Jual file XML AM, CapCut, AE, ZIP, atau link Drive (otomatis terbuka saat LUNAS).
+                      </span>
+                    </button>
+                  </div>
+
+                  {form.productType === 'digital_file' && (
+                    <div className="mt-2 space-y-2.5 border-t border-[#C6C6BE] pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="font-mono-tech text-[10px] font-bold uppercase text-[#1F4FB2]">
+                          Link / File Preset (Aman — Terbuka Khusus Pembeli LUNAS) *
+                        </label>
+                        <label className="keycap-dark px-2.5 py-1 text-[10px] font-bold cursor-pointer">
+                          <Upload className="h-3 w-3 text-[#2E6BE6]" />
+                          <span>
+                            {uploadingField === 'digital' ? 'Mengunggah...' : 'Upload File Preset'}
+                          </span>
+                          <input
+                            type="file"
+                            className="hidden"
+                            disabled={uploadingField !== null}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleUploadMedia('digital', file);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <input
+                        type="text"
+                        value={form.downloadUrl}
+                        onChange={(e) => {
+                          setFormError('');
+                          setForm((p) => ({ ...p, downloadUrl: e.target.value }));
+                        }}
+                        placeholder="https://drive.google.com/... atau upload file (.zip / .xml / .amproj)"
+                        className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-[11px] focus:border-[#2E6BE6] focus:outline-none"
+                      />
+                      <textarea
+                        rows={2}
+                        value={form.downloadInstructions}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, downloadInstructions: e.target.value }))
+                        }
+                        placeholder="Panduan untuk pembeli (opsional), misal: Import XML ke Alight Motion lalu ganti 3 foto..."
+                        className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 text-xs focus:border-[#2E6BE6] focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 {/* Live Media Uploaders */}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="module-well p-3.5 space-y-2.5">

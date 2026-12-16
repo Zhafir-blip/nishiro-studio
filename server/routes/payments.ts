@@ -4,7 +4,7 @@ import { BRAND_CONFIG } from '../../src/config/brand';
 import { getOfferBySlug } from '../../src/data/catalog';
 import { ALLOW_SANDBOX_CONFIRM } from '../config';
 import { requireAuth } from '../middleware/auth';
-import { getCatalogOfferBySlug } from '../services/catalogStore';
+import { getCatalogOfferBySlug, listCatalog } from '../services/catalogStore';
 import {
   claimTransactionRrn,
   computeRealtimeSoldStats,
@@ -41,11 +41,24 @@ paymentsRouter.get('/orders', requireAuth, async (req, res) => {
   try {
     const user = req.user!;
     await ensureUserPersisted(user);
-    const [ownedOrders, transactions] = await Promise.all([
+    const [ownedOrders, transactions, catalog] = await Promise.all([
       listOwnedOrdersForUser(user.id),
       listTransactionsForUser(user.id),
+      listCatalog(),
     ]);
-    res.json({ ownedOrders, transactions });
+    const catalogBySlug = new Map(catalog.map((p) => [p.slug, p]));
+    const enrichedOrders = ownedOrders.map((ord) => {
+      const offer = catalogBySlug.get(ord.slug);
+      if (offer?.productType === 'digital_file') {
+        return {
+          ...ord,
+          digitalDownloadUrl: offer.downloadUrl || undefined,
+          digitalInstructions: offer.downloadInstructions || undefined,
+        };
+      }
+      return ord;
+    });
+    res.json({ ownedOrders: enrichedOrders, transactions });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan.',

@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { CARD_SPRING } from '../components/ui/MotionPrimitives';
-import { FolderHeart, LogIn, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Download, FolderHeart, LogIn, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { BRAND_CONFIG, formatRupiah } from '../config/brand';
 import { getOfferBySlug } from '../data/catalog';
 import type { DemoUser, OwnedOrder, TemplateOffer } from '../types/preset';
@@ -127,35 +127,77 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="lcd-screen px-3 py-2 flex items-center justify-between font-mono-tech text-xs font-bold">
-                    <span>KUOTA RENDER</span>
-                    <span>
-                      {order.remainingQuota} / {order.totalQuota}
-                    </span>
-                  </div>
+                  {offer.productType === 'digital_file' ? (
+                    <>
+                      <div className="lcd-screen px-3 py-2 flex items-center justify-between font-mono-tech text-xs font-bold">
+                        <span>TIPE PRESET</span>
+                        <span>FILE DIGITAL ✓</span>
+                      </div>
 
-                  <div className="mt-auto grid grid-cols-1 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`#edit/${order.orderId}/${offer.slug}`)}
-                      className="keycap-primary w-full py-2.5 text-xs font-bold"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
-                      <span>Buka Studio Editor ↗</span>
-                    </button>
+                      {(order.digitalInstructions || offer.downloadInstructions) && (
+                        <div className="module-well p-3 text-[11px] text-[#585A60] leading-relaxed">
+                          <span className="block font-mono-tech text-[9px] font-bold uppercase text-[#18191B] mb-1">
+                            PANDUAN PEMAKAIAN
+                          </span>
+                          {order.digitalInstructions || offer.downloadInstructions}
+                        </div>
+                      )}
 
-                    <button
-                      type="button"
-                      onClick={() => onTopUpQuota(order.orderId)}
-                      className="keycap w-full py-2 text-xs font-semibold"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-[#FF4D00]" />
-                      <span>
-                        Tambah +{BRAND_CONFIG.topUpQuotaAmount} Kuota (
-                        {formatRupiah(BRAND_CONFIG.topUpQuotaPrice)})
-                      </span>
-                    </button>
-                  </div>
+                      <div className="mt-auto grid grid-cols-1 gap-2 pt-1">
+                        {order.digitalDownloadUrl ? (
+                          <a
+                            href={order.digitalDownloadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="keycap-primary w-full py-2.5 text-xs font-bold"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Unduh / Buka File Preset ↗</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="keycap w-full py-2.5 text-xs font-bold opacity-70"
+                          >
+                            Link preset sedang disiapkan Admin
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="lcd-screen px-3 py-2 flex items-center justify-between font-mono-tech text-xs font-bold">
+                        <span>KUOTA RENDER</span>
+                        <span>
+                          {order.remainingQuota} / {order.totalQuota}
+                        </span>
+                      </div>
+
+                      <div className="mt-auto grid grid-cols-1 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate(`#edit/${order.orderId}/${offer.slug}`)}
+                          className="keycap-primary w-full py-2.5 text-xs font-bold"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          <span>Buka Studio Editor ↗</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onTopUpQuota(order.orderId)}
+                          className="keycap w-full py-2 text-xs font-semibold"
+                        >
+                          <Plus className="h-3.5 w-3.5 text-[#FF4D00]" />
+                          <span>
+                            Tambah +{BRAND_CONFIG.topUpQuotaAmount} Kuota (
+                            {formatRupiah(BRAND_CONFIG.topUpQuotaPrice)})
+                          </span>
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </motion.div>
             );
