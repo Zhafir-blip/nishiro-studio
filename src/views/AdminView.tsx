@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { CARD_SPRING } from '../components/ui/MotionPrimitives';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { CARD_SPRING, HARDWARE_SPRING } from '../components/ui/MotionPrimitives';
 import {
+  AlertCircle,
   CheckCircle2,
   Cpu,
   Download,
@@ -12,10 +13,12 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Shield,
   Trash2,
   Upload,
   Wrench,
+  X,
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
 import { api, type AdminOverviewResponse, type SoldBreakdownMap } from '../services/api';
@@ -114,6 +117,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [uploadingField, setUploadingField] = useState<'video' | 'poster' | null>(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState<PresetFormState>(EMPTY_PRESET_FORM);
+  const [presetModalOpen, setPresetModalOpen] = useState(false);
+  const [presetModalMode, setPresetModalMode] = useState<'create' | 'edit'>('create');
+  const [formError, setFormError] = useState('');
+  const [presetSearch, setPresetSearch] = useState('');
+  const [highlightSlug, setHighlightSlug] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openCreatePresetModal = () => {
+    const nextNum = String(presets.length + 1).padStart(2, '0');
+    setPresetModalMode('create');
+    setFormError('');
+    setForm({
+      ...EMPTY_PRESET_FORM,
+      code: `MOD-${nextNum}`,
+    });
+    setPresetModalOpen(true);
+    window.setTimeout(() => nameInputRef.current?.focus(), 80);
+  };
+
+  const openEditPresetModal = (offer: TemplateOffer) => {
+    setPresetModalMode('edit');
+    setFormError('');
+    setForm(offerToFormState(offer));
+    setPresetModalOpen(true);
+  };
+
+  const closePresetModal = () => {
+    if (savingPreset || uploadingField !== null) return;
+    setPresetModalOpen(false);
+    setFormError('');
+  };
+
+  useEffect(() => {
+    if (!presetModalOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !savingPreset && uploadingField === null) {
+        setPresetModalOpen(false);
+        setFormError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [presetModalOpen, savingPreset, uploadingField]);
 
   const fetchOverview = async () => {
     setLoading(true);
@@ -176,6 +222,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleUploadMedia = async (field: 'video' | 'poster', file: File) => {
     setUploadingField(field);
+    setFormError('');
     try {
       const uploaded = await api.admin.uploadPresetMedia(file);
       setForm((prev) => ({
@@ -188,7 +235,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         })!`
       );
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'Gagal mengunggah file preset.');
+      const msg = err instanceof Error ? err.message : 'Gagal mengunggah file preset.';
+      setFormError(msg);
+      onShowToast(msg);
     } finally {
       setUploadingField(null);
     }
@@ -196,25 +245,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleSavePreset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) {
-      onShowToast('Nama preset wajib diisi.');
+    setFormError('');
+
+    const cleanName = form.name.trim();
+    const numericPrice = Math.round(Number(form.price) || 0);
+    const numericOriginalPrice = Math.round(Number(form.originalPrice) || 0);
+    const numericDuration = Number(form.durationSec);
+    const numericQuota = Math.round(Number(form.defaultQuota) || 3);
+
+    if (!cleanName) {
+      setFormError('Nama preset wajib diisi dulu ya.');
+      nameInputRef.current?.focus();
       return;
     }
+    if (!Number.isFinite(numericPrice) || numericPrice < 1000) {
+      setFormError('Harga jual minimal Rp 1.000 (bebas angka berapa pun, tidak harus kelipatan 500).');
+      return;
+    }
+    if (!Number.isFinite(numericDuration) || numericDuration < 5 || numericDuration > 180) {
+      setFormError('Durasi video harus antara 5 sampai 180 detik.');
+      return;
+    }
+
     setSavingPreset(true);
     try {
       const res = await api.admin.savePreset({
         slug: form.slug.trim() || undefined,
         code: form.code.trim() || 'MOD-NEW',
-        name: form.name.trim(),
+        name: cleanName,
         tagline: form.tagline.trim(),
         aspectRatio: form.aspectRatio,
         aspectLabel: form.aspectLabel.trim(),
         category: form.category,
-        durationSec: form.durationSec,
-        price: form.price,
-        originalPrice: form.originalPrice,
+        durationSec: numericDuration,
+        price: numericPrice,
+        originalPrice: numericOriginalPrice > numericPrice ? numericOriginalPrice : numericPrice,
         soldCount: Math.max(0, Math.round(Number(form.soldCount) || 0)),
-        defaultQuota: form.defaultQuota,
+        defaultQuota: Math.max(1, Math.min(20, numericQuota)),
         previewVideo: form.previewVideo.trim(),
         posterImage: form.posterImage.trim(),
         defaultAudio: form.defaultAudio.trim(),
@@ -231,10 +298,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (res.soldBreakdown) setSoldBreakdown(res.soldBreakdown);
       onCatalogUpdated?.(res.presets);
       onRefreshGlobal();
-      setForm(offerToFormState(res.preset));
-      onShowToast(`Preset "${res.preset.name}" berhasil disimpan & tayang!`);
+      setPresetModalOpen(false);
+      setFormError('');
+      setHighlightSlug(res.preset.slug);
+      window.setTimeout(() => {
+        setHighlightSlug((curr) => (curr === res.preset.slug ? null : curr));
+      }, 3200);
+      onShowToast(
+        presetModalMode === 'create'
+          ? `Preset baru "${res.preset.name}" berhasil ditambahkan & tayang!`
+          : `Perubahan preset "${res.preset.name}" berhasil disimpan!`
+      );
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'Gagal menyimpan preset.');
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan preset.';
+      setFormError(msg);
+      onShowToast(msg);
     } finally {
       setSavingPreset(false);
     }
@@ -538,424 +616,581 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </>
       )}
 
-      {data && activeTab === 'presets' && (
-        <div className="grid gap-6 lg:grid-cols-12 items-start">
-          {/* Left: Preset List (including Video #1) */}
-          <div className="lg:col-span-5 module-panel p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+      {data && activeTab === 'presets' && (() => {
+        const q = presetSearch.trim().toLowerCase();
+        const filteredPresets = q
+          ? presets.filter(
+              (item) =>
+                item.name.toLowerCase().includes(q) ||
+                item.slug.toLowerCase().includes(q) ||
+                item.code.toLowerCase().includes(q)
+            )
+          : presets;
+
+        return (
+          <div className="module-panel p-5 sm:p-6 space-y-5">
+            {/* Top Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C6C6BE] pb-4">
               <div>
                 <p className="font-mono-tech text-[11px] font-bold uppercase text-[#585A60]">
                   DAFTAR PRESET KATALOG ({presets.length})
                 </p>
-                <span
-                  className={`mt-1 inline-block rounded px-2 py-0.5 font-mono-tech text-[10px] font-bold ${
-                    storageMode === 'supabase'
-                      ? 'bg-[#00A859]/15 text-[#007E43]'
-                      : 'bg-[#FF4D00]/10 text-[#AD3200]'
-                  }`}
-                >
-                  {storageMode === 'supabase'
-                    ? 'Storage: Supabase Permanen ✓'
-                    : 'Mode Sementara (Pasang Supabase untuk permanen)'}
-                </span>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-block rounded px-2 py-0.5 font-mono-tech text-[10px] font-bold ${
+                      storageMode === 'supabase'
+                        ? 'bg-[#00A859]/15 text-[#007E43]'
+                        : 'bg-[#FF4D00]/10 text-[#AD3200]'
+                    }`}
+                  >
+                    {storageMode === 'supabase'
+                      ? 'Storage: Supabase Permanen ✓'
+                      : 'Mode Sementara (Pasang Supabase untuk permanen)'}
+                  </span>
+                  <span className="text-[11px] text-[#585A60]">
+                    Klik <strong>+ Tambah Preset Baru</strong> untuk membuka form preset baru.
+                  </span>
+                </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7E8087]" />
+                  <input
+                    type="text"
+                    value={presetSearch}
+                    onChange={(e) => setPresetSearch(e.target.value)}
+                    placeholder="Cari preset..."
+                    className="w-44 sm:w-52 rounded-lg border border-[#b4b4ab] bg-white pl-8 pr-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleRestoreDefaults()}
-                  className="keycap px-2.5 py-1.5 text-[11px] font-bold"
+                  className="keycap px-3 py-2 text-xs font-bold"
                   title="Pulihkan preset bawaan yang sempat dihapus"
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Pulihkan</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Pulihkan Bawaan</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setForm(EMPTY_PRESET_FORM)}
-                  className="keycap-primary px-3 py-1.5 text-xs font-bold"
+                  onClick={openCreatePresetModal}
+                  className="keycap-primary px-4 py-2 text-xs font-bold"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Preset Baru</span>
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah Preset Baru</span>
                 </button>
               </div>
             </div>
 
-            <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
-              {presets.map((item, idx) => (
-                <div
-                  key={item.slug}
-                  className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-xs transition ${
-                    form.slug === item.slug
-                      ? 'border-[#FF4D00] bg-white shadow'
-                      : 'border-[#C6C6BE] bg-[#FAF9F5]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={item.posterImage}
-                      alt={item.name}
-                      className="h-14 w-11 shrink-0 rounded-lg border border-[#262A24] object-cover bg-[#18191B]"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono-tech text-[10px] font-bold text-[#7E8087]">
-                          {item.code}
-                        </span>
-                        {idx === 0 && (
-                          <span className="rounded bg-[#FF4D00]/15 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#FF4D00]">
-                            VIDEO #1
-                          </span>
-                        )}
-                        {item.comingSoon && (
-                          <span className="rounded bg-[#DCDCD4] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#585A60]">
-                            SEGERA
-                          </span>
-                        )}
+            {/* Preset Cards Grid */}
+            {filteredPresets.length === 0 ? (
+              <div className="module-well p-8 text-center space-y-3">
+                <p className="font-display text-base font-bold text-[#18191B]">
+                  {q ? `Tidak ada preset yang cocok dengan "${presetSearch}"` : 'Belum ada preset di katalog'}
+                </p>
+                <p className="text-xs text-[#585A60]">
+                  {q
+                    ? 'Coba kata kunci lain atau hapus pencarian.'
+                    : 'Mulai dengan menambahkan preset video pertama kamu.'}
+                </p>
+                <div className="flex justify-center gap-2 pt-1">
+                  {q && (
+                    <button
+                      type="button"
+                      onClick={() => setPresetSearch('')}
+                      className="keycap px-4 py-2 text-xs font-bold"
+                    >
+                      Reset Pencarian
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openCreatePresetModal}
+                    className="keycap-primary px-5 py-2.5 text-xs font-bold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Tambah Preset Baru</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {filteredPresets.map((item) => {
+                  const globalIdx = presets.findIndex((p) => p.slug === item.slug);
+                  const breakdown = soldBreakdown[item.slug];
+                  const totalSold = breakdown?.total ?? item.soldCount;
+                  const isHighlighted = highlightSlug === item.slug;
+
+                  return (
+                    <div
+                      key={item.slug}
+                      className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition-all ${
+                        isHighlighted
+                          ? 'border-[#00A859] bg-[#00A859]/5 ring-2 ring-[#00A859]/30 shadow-md'
+                          : 'border-[#C6C6BE] bg-[#FAF9F5] hover:border-[#9f9f96]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <img
+                          src={item.posterImage}
+                          alt={item.name}
+                          className="h-20 w-16 shrink-0 rounded-xl border border-[#262A24] object-cover bg-[#18191B]"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-tech text-[10px] font-bold text-[#7E8087]">
+                              {item.code}
+                            </span>
+                            {globalIdx === 0 && (
+                              <span className="rounded bg-[#FF4D00]/15 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#FF4D00]">
+                                VIDEO #1
+                              </span>
+                            )}
+                            {item.comingSoon && (
+                              <span className="rounded bg-[#DCDCD4] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#585A60]">
+                                SEGERA
+                              </span>
+                            )}
+                            {isHighlighted && (
+                              <span className="rounded bg-[#00A859] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-white">
+                                BARU DISIMPAN ✓
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="font-display text-sm font-bold text-[#18191B] leading-snug">
+                            {item.name}
+                          </h3>
+                          <p className="text-[11px] text-[#585A60] line-clamp-2">{item.tagline}</p>
+                        </div>
                       </div>
-                      <p className="font-display font-bold text-[#18191B] truncate">{item.name}</p>
-                      <p className="font-mono-tech text-[11px] font-semibold text-[#007E43]">
-                        {formatRupiah(item.price)} · {item.aspectLabel} ·{' '}
-                        <span className="text-[#585A60]">
-                          {soldBreakdown[item.slug]?.total ?? item.soldCount} Terjual
-                        </span>
-                      </p>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCDCD4] pt-3">
+                        <div>
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="font-display text-sm font-bold text-[#007E43]">
+                              {formatRupiah(item.price)}
+                            </span>
+                            {item.originalPrice > item.price && (
+                              <span className="font-mono-tech text-[10px] line-through text-[#7E8087]">
+                                {formatRupiah(item.originalPrice)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-mono-tech text-[10px] text-[#585A60]">
+                            {item.aspectLabel} · {item.durationSec}s · <strong>{totalSold} Terjual</strong>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditPresetModal(item)}
+                            className="keycap px-3 py-1.5 text-xs font-bold"
+                            title="Edit / Ganti Video Preset"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteOrResetPreset(item)}
+                            className="keycap px-2.5 py-1.5 text-xs text-[#AD3200]"
+                            title="Hapus Preset dari Toko"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Dedicated Modal Popup for Adding / Editing Preset */}
+      <AnimatePresence>
+        {presetModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closePresetModal();
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5 backdrop-blur-[2px]"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={HARDWARE_SPRING}
+              className="module-panel flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between gap-3 border-b border-[#C6C6BE] bg-[#DCDCD4] px-5 py-3.5">
+                <div>
+                  <span className="font-mono-tech text-[10px] font-bold uppercase text-[#FF4D00]">
+                    {presetModalMode === 'edit'
+                      ? `EDIT PRESET // ${form.slug}`
+                      : 'FORM PRESET BARU'}
+                  </span>
+                  <h2 className="font-display text-lg font-bold text-[#18191B]">
+                    {presetModalMode === 'edit'
+                      ? `Edit "${form.name || form.slug}"`
+                      : 'Tambah Preset Baru ke Katalog'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePresetModal}
+                  disabled={savingPreset || uploadingField !== null}
+                  className="rounded-lg p-1.5 text-[#585A60] hover:bg-[#C6C6BE] hover:text-[#18191B] cursor-pointer disabled:opacity-40"
+                  title="Tutup Form"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Scrollable Form Body */}
+              <form
+                noValidate
+                onSubmit={handleSavePreset}
+                className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"
+              >
+                {/* Live Media Uploaders */}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="module-well p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-mono-tech text-[10px] font-bold text-[#18191B]">
+                        <Film className="h-3.5 w-3.5 text-[#FF4D00]" />
+                        <span>VIDEO PREVIEW (.MP4)</span>
+                      </span>
+                      <label className="keycap-dark px-2.5 py-1 text-[10px] font-bold cursor-pointer">
+                        <Upload className="h-3 w-3 text-[#FF4D00]" />
+                        <span>{uploadingField === 'video' ? 'Mengunggah...' : 'Upload MP4'}</span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm"
+                          className="hidden"
+                          disabled={uploadingField !== null}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadMedia('video', file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {form.previewVideo && (
+                      <video
+                        src={form.previewVideo}
+                        poster={form.posterImage}
+                        muted
+                        controls
+                        playsInline
+                        className="h-36 w-full rounded-lg border border-[#262A24] bg-black object-contain"
+                      />
+                    )}
+                    <input
+                      type="text"
+                      value={form.previewVideo}
+                      onChange={(e) => setForm((p) => ({ ...p, previewVideo: e.target.value }))}
+                      placeholder="/previews/video.mp4 atau https://..."
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-[11px] focus:border-[#FF4D00] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="module-well p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-mono-tech text-[10px] font-bold text-[#18191B]">
+                        <ImageIcon className="h-3.5 w-3.5 text-[#2E6BE6]" />
+                        <span>THUMBNAIL (.JPG / .PNG)</span>
+                      </span>
+                      <label className="keycap px-2.5 py-1 text-[10px] font-bold cursor-pointer">
+                        <Upload className="h-3 w-3 text-[#2E6BE6]" />
+                        <span>{uploadingField === 'poster' ? 'Mengunggah...' : 'Upload Gambar'}</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          disabled={uploadingField !== null}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadMedia('poster', file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {form.posterImage && (
+                      <img
+                        src={form.posterImage}
+                        alt="Thumbnail Preview"
+                        className="h-36 w-full rounded-lg border border-[#262A24] bg-[#18191B] object-cover"
+                      />
+                    )}
+                    <input
+                      type="text"
+                      value={form.posterImage}
+                      onChange={(e) => setForm((p) => ({ ...p, posterImage: e.target.value }))}
+                      placeholder="/previews/poster.jpg atau https://..."
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-[11px] focus:border-[#FF4D00] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Metadata Fields */}
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Nama Preset <span className="text-[#FF4D00]">*</span>
+                    </label>
+                    <input
+                      ref={nameInputRef}
+                      type="text"
+                      value={form.name}
+                      onChange={(e) => {
+                        setFormError('');
+                        setForm((p) => ({ ...p, name: e.target.value }));
+                      }}
+                      placeholder="Contoh: Velocity Jedag Jedug 60FPS"
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Kode Modul & Slug URL
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={form.code}
+                        onChange={(e) => setForm((p) => ({ ...p, code: e.target.value }))}
+                        placeholder="MOD-02"
+                        className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={form.slug}
+                        readOnly={presetModalMode === 'edit'}
+                        onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value }))}
+                        placeholder="otomatis-dari-nama"
+                        className={`w-full rounded-lg border border-[#b4b4ab] px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none ${
+                          presetModalMode === 'edit' ? 'bg-[#ECECE6] text-[#585A60]' : 'bg-white'
+                        }`}
+                      />
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setForm(offerToFormState(item))}
-                      className="keycap px-2.5 py-1.5 text-[11px] font-bold"
-                      title="Edit / Ganti Video Preset"
-                    >
-                      <Edit3 className="h-3 w-3" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteOrResetPreset(item)}
-                      className="keycap px-2 py-1.5 text-[11px] text-[#AD3200]"
-                      title="Hapus Preset dari Toko"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                  <div className="sm:col-span-2">
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Tagline / Deskripsi Singkat
+                    </label>
+                    <input
+                      type="text"
+                      value={form.tagline}
+                      onChange={(e) => setForm((p) => ({ ...p, tagline: e.target.value }))}
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Harga Jual (Rp) & Harga Coret (0 = Tanpa Coret)
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        min={1000}
+                        step={1}
+                        value={form.price}
+                        onChange={(e) => {
+                          setFormError('');
+                          setForm((p) => ({ ...p, price: Number(e.target.value) }));
+                        }}
+                        className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={form.originalPrice}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, originalPrice: Number(e.target.value) }))
+                        }
+                        className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Rasio Video, Durasi (dtk) & Kuota
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={form.aspectRatio}
+                        onChange={(e) => {
+                          const ratio = e.target.value as AspectRatioKey;
+                          setForm((p) => ({
+                            ...p,
+                            aspectRatio: ratio,
+                            aspectLabel:
+                              ratio === '4:5'
+                                ? '4:5 Feed'
+                                : ratio === '16:9'
+                                  ? '16:9 Landscape'
+                                  : '9:16 TikTok',
+                          }));
+                        }}
+                        className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+                      >
+                        <option value="9:16">9:16 TikTok</option>
+                        <option value="4:5">4:5 Feed</option>
+                        <option value="16:9">16:9 Wide</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={5}
+                        max={180}
+                        step="any"
+                        value={form.durationSec}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, durationSec: Number(e.target.value) }))
+                        }
+                        className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        step={1}
+                        value={form.defaultQuota}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, defaultQuota: Number(e.target.value) }))
+                        }
+                        className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2 module-well p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="font-mono-tech text-[10px] font-bold uppercase text-[#18191B]">
+                        Jumlah Terjual (Real-Time + Manual Admin)
+                      </label>
+                      <span className="rounded bg-[#18191B] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
+                        TAMPIL DI TOKO:{' '}
+                        {Math.max(0, Math.round(Number(form.soldCount) || 0)) +
+                          (form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0)}{' '}
+                        TERJUAL
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={form.soldCount}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            soldCount: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-28 rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-xs font-bold focus:border-[#FF4D00] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, soldCount: 0 }))}
+                        className="keycap px-2.5 py-1.5 font-mono-tech text-[10px] font-bold"
+                      >
+                        Reset Awal ke 0
+                      </button>
+                      <span className="text-[11px] text-[#585A60]">
+                        Angka awal/manual ({Math.max(0, Math.round(Number(form.soldCount) || 0))}) +
+                        pembeli web LUNAS (
+                        <strong>+{form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0}</strong>) —
+                        naik otomatis setiap ada pembelian LUNAS.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                      Fitur / Pills (1 baris per label)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={form.pillsText}
+                      onChange={(e) => setForm((p) => ({ ...p, pillsText: e.target.value }))}
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+                    />
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
 
-          {/* Right: Upload & Edit Preset Form */}
-          <form onSubmit={handleSavePreset} className="lg:col-span-7 module-panel p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C6C6BE] pb-3">
-              <div>
-                <span className="font-mono-tech text-[10px] font-bold text-[#FF4D00]">
-                  {form.slug ? `EDIT PRESET // ${form.slug}` : 'TAMBAH PRESET BARU'}
-                </span>
-                <h2 className="font-display text-lg font-bold text-[#18191B]">
-                  Upload Video & Atur Detail Preset
-                </h2>
-              </div>
-              {form.slug && (
-                <button
-                  type="button"
-                  onClick={() => setForm(EMPTY_PRESET_FORM)}
-                  className="keycap px-3 py-1.5 text-xs font-semibold"
-                >
-                  Buat Baru
-                </button>
-              )}
-            </div>
-
-            {/* Live Media Uploaders */}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="module-well p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 font-mono-tech text-[10px] font-bold text-[#18191B]">
-                    <Film className="h-3.5 w-3.5 text-[#FF4D00]" />
-                    <span>VIDEO PREVIEW (.MP4)</span>
-                  </span>
-                  <label className="keycap-dark px-2.5 py-1 text-[10px] font-bold cursor-pointer">
-                    <Upload className="h-3 w-3 text-[#FF4D00]" />
-                    <span>{uploadingField === 'video' ? 'Mengunggah...' : 'Upload MP4'}</span>
+                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-[#18191B]">
+                  <label className="flex items-center gap-2 cursor-pointer">
                     <input
-                      type="file"
-                      accept="video/mp4,video/webm"
-                      className="hidden"
-                      disabled={uploadingField !== null}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) void handleUploadMedia('video', file);
-                        e.target.value = '';
-                      }}
+                      type="checkbox"
+                      checked={form.comingSoon}
+                      onChange={(e) => setForm((p) => ({ ...p, comingSoon: e.target.checked }))}
                     />
+                    <span>Tandai Segera Hadir (Belum bisa dibeli)</span>
                   </label>
-                </div>
-                {form.previewVideo && (
-                  <video
-                    src={form.previewVideo}
-                    poster={form.posterImage}
-                    muted
-                    controls
-                    playsInline
-                    className="h-36 w-full rounded-lg border border-[#262A24] bg-black object-contain"
-                  />
-                )}
-                <input
-                  type="text"
-                  value={form.previewVideo}
-                  onChange={(e) => setForm((p) => ({ ...p, previewVideo: e.target.value }))}
-                  placeholder="/previews/video.mp4 atau https://..."
-                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-[11px] focus:border-[#FF4D00] focus:outline-none"
-                />
-              </div>
-
-              <div className="module-well p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 font-mono-tech text-[10px] font-bold text-[#18191B]">
-                    <ImageIcon className="h-3.5 w-3.5 text-[#2E6BE6]" />
-                    <span>THUMBNAIL (.JPG / .PNG)</span>
-                  </span>
-                  <label className="keycap px-2.5 py-1 text-[10px] font-bold cursor-pointer">
-                    <Upload className="h-3 w-3 text-[#2E6BE6]" />
-                    <span>{uploadingField === 'poster' ? 'Mengunggah...' : 'Upload Gambar'}</span>
+                  <label className="flex items-center gap-2 cursor-pointer">
                     <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
-                      disabled={uploadingField !== null}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) void handleUploadMedia('poster', file);
-                        e.target.value = '';
-                      }}
+                      type="checkbox"
+                      checked={form.hasStickerAI}
+                      onChange={(e) => setForm((p) => ({ ...p, hasStickerAI: e.target.checked }))}
                     />
+                    <span>Fitur Stiker AI</span>
                   </label>
                 </div>
-                {form.posterImage && (
-                  <img
-                    src={form.posterImage}
-                    alt="Thumbnail Preview"
-                    className="h-36 w-full rounded-lg border border-[#262A24] bg-[#18191B] object-cover"
-                  />
+
+                {formError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#FF4D00] bg-[#FF4D00]/10 px-3.5 py-2.5 text-xs font-semibold text-[#AD3200]">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
                 )}
-                <input
-                  type="text"
-                  value={form.posterImage}
-                  onChange={(e) => setForm((p) => ({ ...p, posterImage: e.target.value }))}
-                  placeholder="/previews/poster.jpg atau https://..."
-                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-[11px] focus:border-[#FF4D00] focus:outline-none"
-                />
-              </div>
-            </div>
 
-            {/* Metadata Fields */}
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <div>
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Nama Preset
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="Contoh: Teh Hijau Lyric Edit"
-                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Kode Modul & Slug
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={form.code}
-                    onChange={(e) => setForm((p) => ({ ...p, code: e.target.value }))}
-                    placeholder="MOD-01"
-                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={form.slug}
-                    onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value }))}
-                    placeholder="otomatis-dari-nama"
-                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Tagline / Deskripsi Singkat
-                </label>
-                <input
-                  type="text"
-                  value={form.tagline}
-                  onChange={(e) => setForm((p) => ({ ...p, tagline: e.target.value }))}
-                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Harga Jual (Rp) & Harga Coret
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="number"
-                    min={1000}
-                    step={500}
-                    required
-                    value={form.price}
-                    onChange={(e) => setForm((p) => ({ ...p, price: Number(e.target.value) }))}
-                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={1000}
-                    step={500}
-                    value={form.originalPrice}
-                    onChange={(e) => setForm((p) => ({ ...p, originalPrice: Number(e.target.value) }))}
-                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Rasio Video, Durasi (dtk) & Kuota
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={form.aspectRatio}
-                    onChange={(e) => {
-                      const ratio = e.target.value as AspectRatioKey;
-                      setForm((p) => ({
-                        ...p,
-                        aspectRatio: ratio,
-                        aspectLabel:
-                          ratio === '4:5'
-                            ? '4:5 Feed'
-                            : ratio === '16:9'
-                              ? '16:9 Landscape'
-                              : '9:16 TikTok',
-                      }));
-                    }}
-                    className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
-                  >
-                    <option value="9:16">9:16 TikTok</option>
-                    <option value="4:5">4:5 Feed</option>
-                    <option value="16:9">16:9 Wide</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={5}
-                    max={180}
-                    value={form.durationSec}
-                    onChange={(e) => setForm((p) => ({ ...p, durationSec: Number(e.target.value) }))}
-                    className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={form.defaultQuota}
-                    onChange={(e) => setForm((p) => ({ ...p, defaultQuota: Number(e.target.value) }))}
-                    className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="sm:col-span-2 module-well p-3.5 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="font-mono-tech text-[10px] font-bold uppercase text-[#18191B]">
-                    Jumlah Terjual (Real-Time + Manual Admin)
-                  </label>
-                  <span className="rounded bg-[#18191B] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
-                    TAMPIL DI TOKO:{' '}
-                    {(Math.max(0, Math.round(Number(form.soldCount) || 0))) +
-                      (form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0)}{' '}
-                    TERJUAL
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={form.soldCount}
-                    onChange={(e) =>
-                      setForm((p) => ({
-                        ...p,
-                        soldCount: Math.max(0, Math.round(Number(e.target.value) || 0)),
-                      }))
-                    }
-                    className="w-28 rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-xs font-bold focus:border-[#FF4D00] focus:outline-none"
-                  />
+                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#C6C6BE] pt-4">
                   <button
                     type="button"
-                    onClick={() => setForm((p) => ({ ...p, soldCount: 0 }))}
-                    className="keycap px-2.5 py-1.5 font-mono-tech text-[10px] font-bold"
+                    onClick={closePresetModal}
+                    disabled={savingPreset || uploadingField !== null}
+                    className="keycap px-4 py-2.5 text-xs font-bold"
                   >
-                    Reset Awal ke 0
+                    Batal
                   </button>
-                  <span className="text-[11px] text-[#585A60]">
-                    Angka awal/manual ({Math.max(0, Math.round(Number(form.soldCount) || 0))}) +
-                    pembeli web LUNAS (
-                    <strong>+{form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0}</strong>) — naik
-                    otomatis setiap ada pembelian LUNAS.
-                  </span>
+                  <button
+                    type="submit"
+                    disabled={savingPreset || uploadingField !== null}
+                    className="keycap-primary px-6 py-2.5 text-xs font-bold"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>
+                      {savingPreset
+                        ? 'Menyimpan Preset...'
+                        : presetModalMode === 'edit'
+                          ? 'Simpan Perubahan ✓'
+                          : 'Simpan & Tayangkan Preset Baru ✓'}
+                    </span>
+                  </button>
                 </div>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
-                  Fitur / Pills (1 baris per label)
-                </label>
-                <textarea
-                  rows={2}
-                  value={form.pillsText}
-                  onChange={(e) => setForm((p) => ({ ...p, pillsText: e.target.value }))}
-                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-[#18191B]">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.comingSoon}
-                  onChange={(e) => setForm((p) => ({ ...p, comingSoon: e.target.checked }))}
-                />
-                <span>Tandai Segera Hadir (Belum bisa dibeli)</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.hasStickerAI}
-                  onChange={(e) => setForm((p) => ({ ...p, hasStickerAI: e.target.checked }))}
-                />
-                <span>Fitur Stiker AI</span>
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingPreset || uploadingField !== null}
-              className="keycap-primary w-full py-3 text-xs font-bold"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>{savingPreset ? 'Menyimpan Preset...' : 'Simpan & Tayangkan Preset ✓'}</span>
-            </button>
-          </form>
-        </div>
-      )}
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -200,9 +200,11 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
               </div>
 
               <div className="text-left sm:text-right">
-                <span className="block font-mono-tech text-xs line-through text-[#7E8087]">
-                  {formatRupiah(offer.originalPrice)}
-                </span>
+                {offer.originalPrice > offer.price && (
+                  <span className="block font-mono-tech text-xs line-through text-[#7E8087]">
+                    {formatRupiah(offer.originalPrice)}
+                  </span>
+                )}
                 <span className="font-display text-3xl font-bold text-[#18191B]">
                   {formatRupiah(offer.price)}
                 </span>

@@ -415,9 +415,11 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, o
                   <span className="absolute left-2.5 top-2.5 rounded bg-[#18191B]/85 px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
                     {item.durationSec}s · {item.fps} FPS
                   </span>
-                  <span className="absolute right-2.5 top-2.5 rounded bg-[#FF4D00] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-white">
-                    -{item.discountPercent}%
-                  </span>
+                  {item.discountPercent > 0 && (
+                    <span className="absolute right-2.5 top-2.5 rounded bg-[#FF4D00] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-white">
+                      -{item.discountPercent}%
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex-1">
@@ -427,9 +429,11 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, o
 
                 <div className="flex items-center justify-between border-t border-[#C6C6BE] pt-3">
                   <div>
-                    <span className="block font-mono-tech text-[11px] line-through text-[#7E8087]">
-                      {formatRupiah(item.originalPrice)}
-                    </span>
+                    {item.originalPrice > item.price && (
+                      <span className="block font-mono-tech text-[11px] line-through text-[#7E8087]">
+                        {formatRupiah(item.originalPrice)}
+                      </span>
+                    )}
                     <span className="font-display text-lg font-bold text-[#18191B]">
                       {formatRupiah(item.price)}
                     </span>

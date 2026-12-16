@@ -134,9 +134,11 @@ const CatalogCard: React.FC<{
                 )}
               </div>
 
-              <span className="pointer-events-none absolute right-2.5 top-2.5 rounded bg-[#FF4D00] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-white">
-                -{offer.discountPercent}%
-              </span>
+              {offer.discountPercent > 0 && (
+                <span className="pointer-events-none absolute right-2.5 top-2.5 rounded bg-[#FF4D00] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-white">
+                  -{offer.discountPercent}%
+                </span>
+              )}
 
               {/* Bottom Video Controls */}
               <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2">
@@ -189,9 +191,11 @@ const CatalogCard: React.FC<{
         <div className="border-t border-[#C6C6BE] pt-3 space-y-2.5">
           <div className="flex items-baseline justify-between">
             <div>
-              <span className="mr-2 font-mono-tech text-xs line-through text-[#7E8087]">
-                {formatRupiah(offer.originalPrice)}
-              </span>
+              {offer.originalPrice > offer.price && (
+                <span className="mr-2 font-mono-tech text-xs line-through text-[#7E8087]">
+                  {formatRupiah(offer.originalPrice)}
+                </span>
+              )}
               <span className="font-display text-xl font-bold text-[#18191B]">
                 {formatRupiah(offer.price)}
               </span>
