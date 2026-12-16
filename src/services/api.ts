@@ -201,6 +201,11 @@ export const api = {
         '/api/admin/presets/restore-defaults',
         { method: 'POST' }
       ),
+    testUnlock: (slug: string) =>
+      requestJson<{ order: OwnedOrder }>('/api/admin/test-unlock', {
+        method: 'POST',
+        body: JSON.stringify({ slug }),
+      }),
     uploadPresetMedia: async (file: File): Promise<{ url: string; storage: 'supabase' | 'local' }> => {
       const signed = await requestJson<{
         mode: 'supabase_signed' | 'proxy';

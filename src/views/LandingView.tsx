@@ -120,10 +120,27 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate })
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
-      vid.play().then(() => setPlaying(true)).catch(() => {});
+      vid.muted = false;
+      vid.volume = 1;
+      setMuted(false);
+      vid.play().then(() => setPlaying(true)).catch(() => {
+        // Browser fallback if unmuted play blocked
+        vid.muted = true;
+        setMuted(true);
+        vid.play().then(() => setPlaying(true)).catch(() => {});
+      });
     } else {
       vid.pause();
       setPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+      videoRef.current.volume = next ? 0 : 1;
     }
   };
 
@@ -286,7 +303,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate })
 
                   <button
                     type="button"
-                    onClick={() => setMuted((m) => !m)}
+                    onClick={toggleMute}
                     className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white hover:bg-black cursor-pointer"
                     title={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
                   >

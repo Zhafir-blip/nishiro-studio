@@ -61,10 +61,45 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
   const owned = ownedOrders.find((o) => o.slug === offer.slug);
   const inCart = cart.includes(offer.slug);
 
+  const togglePlay = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.muted = false;
+      vid.volume = 1;
+      setMuted(false);
+      vid.play().then(() => setPlaying(true)).catch(() => {
+        vid.muted = true;
+        setMuted(true);
+        vid.play().then(() => setPlaying(true)).catch(() => {});
+      });
+    } else {
+      vid.pause();
+      setPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+      videoRef.current.volume = next ? 0 : 1;
+    }
+  };
+
   const jumpToScene = (sec: number) => {
-    if (!videoRef.current) return;
-    videoRef.current.currentTime = sec;
-    videoRef.current.play().then(() => setPlaying(true)).catch(() => {});
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.currentTime = sec;
+    vid.muted = false;
+    vid.volume = 1;
+    setMuted(false);
+    vid.play().then(() => setPlaying(true)).catch(() => {
+      vid.muted = true;
+      setMuted(true);
+      vid.play().then(() => setPlaying(true)).catch(() => {});
+    });
   };
 
   return (
@@ -96,20 +131,13 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
                 playsInline
                 preload="metadata"
                 onEnded={() => setPlaying(false)}
-                onClick={() => {
-                  if (!videoRef.current) return;
-                  if (videoRef.current.paused) {
-                    videoRef.current.play().then(() => setPlaying(true)).catch(() => {});
-                  } else {
-                    videoRef.current.pause();
-                    setPlaying(false);
-                  }
-                }}
+                onClick={togglePlay}
                 className="h-full w-full object-cover cursor-pointer"
               />
               <button
                 type="button"
-                onClick={() => setMuted((m) => !m)}
+                onClick={toggleMute}
+                title={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
                 className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/70 text-white cursor-pointer"
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}

@@ -18,6 +18,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Shield,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -48,6 +49,7 @@ interface StudioEditorViewProps {
   catalog?: TemplateOffer[];
   slug: string;
   order?: OwnedOrder;
+  isAdmin?: boolean;
   onNavigate: (hash: string) => void;
   onBuyNow: (slug: string) => void;
   onTopUpQuota: (orderId: string) => void;
@@ -69,10 +71,26 @@ function formatTimecode(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
 }
 
+function formatEtaHuman(sec: number | undefined): string {
+  const safe = Math.max(0, Math.round(sec ?? 0));
+  if (safe <= 0) return 'Sesaat lagi';
+  if (safe < 60) return `~${safe} detik`;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem > 0 ? `~${mins} menit ${rem} detik` : `~${mins} menit`;
+}
+
+function formatElapsed(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
   catalog,
   slug,
   order,
+  isAdmin,
   onNavigate,
   onBuyNow,
   onTopUpQuota,
@@ -111,20 +129,26 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
   // Real render job state
   const [testClip, setTestClip] = useState(true);
   const [activeJob, setActiveJob] = useState<RenderJobRecord | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [unlockingAdmin, setUnlockingAdmin] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const liveAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const configDirtyRef = useRef(false);
   const [audioPlaying, setAudioPlaying] = useState(false);
 
   useEffect(() => {
     configDirtyRef.current = false;
-    setConfig(order ? order.config : createDefaultConfigForSlug(slug));
+    setConfig(order ? order.config : schema ? { ...schema.defaults } : createDefaultConfigForSlug(slug));
     setMonitorMode(order ? 'live' : 'video');
     setRemotionStillUrl(null);
     setCurrentTime(0);
     setPlaying(false);
     setSaveStatus('idle');
+    if (liveAudioRef.current) {
+      liveAudioRef.current.pause();
+    }
   }, [slug, order?.orderId]);
 
   // Debounced auto-save to SQLite backend
@@ -146,9 +170,12 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [config, order?.orderId]);
 
+  const isJobActiveStatus = (st?: string) =>
+    st === 'queued' || st === 'running' || st === 'rendering';
+
   // Poll active render job status from backend worker
   useEffect(() => {
-    if (!activeJob || (activeJob.status !== 'queued' && activeJob.status !== 'running')) {
+    if (!activeJob || !isJobActiveStatus(activeJob.status)) {
       return;
     }
 
@@ -174,6 +201,56 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
 
     return () => window.clearInterval(timer);
   }, [activeJob?.id, activeJob?.status]);
+
+  // Elapsed export timer (ticks every 1s while render is running)
+  useEffect(() => {
+    if (!activeJob || !isJobActiveStatus(activeJob.status)) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeJob?.id, activeJob?.status]);
+
+  // Smooth Live Preview timeline playback synced with audio track
+  useEffect(() => {
+    if (monitorMode !== 'live' || !playing || !offer) return;
+    let lastTs = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const dt = (now - lastTs) / 1000;
+      lastTs = now;
+      setCurrentTime((prev) => {
+        const next = prev + dt;
+        if (next >= offer.durationSec) {
+          setPlaying(false);
+          if (liveAudioRef.current) liveAudioRef.current.pause();
+          return offer.durationSec;
+        }
+        return next;
+      });
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [monitorMode, playing, offer?.durationSec]);
+
+  // Pause live audio when leaving Live Preview mode or unmounting
+  useEffect(() => {
+    if (monitorMode !== 'live' && liveAudioRef.current) {
+      liveAudioRef.current.pause();
+    }
+  }, [monitorMode]);
+
+  useEffect(() => {
+    return () => {
+      liveAudioRef.current?.pause();
+    };
+  }, []);
 
   const pulseStillSync = () => {
     setUpdatingStill(true);
@@ -230,19 +307,83 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
     if (videoRef.current) {
       videoRef.current.currentTime = clamped;
     }
+    if (liveAudioRef.current && monitorMode === 'live') {
+      try {
+        liveAudioRef.current.currentTime = (config.audioStartSec || 0) + clamped;
+      } catch {
+        // ignore if audio metadata not yet loaded
+      }
+    }
+  };
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+      videoRef.current.volume = next ? 0 : 1;
+    }
+    if (liveAudioRef.current) {
+      liveAudioRef.current.muted = next;
+      liveAudioRef.current.volume = next ? 0 : 1;
+    }
   };
 
   const handleTogglePlay = () => {
-    if (monitorMode !== 'video') {
-      setMonitorMode('video');
+    if (monitorMode === 'live' || monitorMode === 'still') {
+      if (monitorMode === 'still') setMonitorMode('live');
+      if (playing) {
+        setPlaying(false);
+        liveAudioRef.current?.pause();
+        return;
+      }
+      const startFrom = currentTime >= offer.durationSec - 0.15 ? 0 : currentTime;
+      if (startFrom === 0) setCurrentTime(0);
+      setPlaying(true);
+      const aud = liveAudioRef.current;
+      if (aud) {
+        aud.muted = false;
+        aud.volume = 1;
+        setMuted(false);
+        try {
+          aud.currentTime = (config.audioStartSec || 0) + startFrom;
+        } catch {
+          // ignore before metadata
+        }
+        aud.play().catch(() => {});
+      }
+      return;
     }
+
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
-      vid.play().then(() => setPlaying(true)).catch(() => {});
+      vid.muted = false;
+      vid.volume = 1;
+      setMuted(false);
+      vid.play().then(() => setPlaying(true)).catch(() => {
+        vid.muted = true;
+        setMuted(true);
+        vid.play().then(() => setPlaying(true)).catch(() => {});
+      });
     } else {
       vid.pause();
       setPlaying(false);
+    }
+  };
+
+  const handleAdminTestUnlock = async () => {
+    if (!isAdmin || unlockingAdmin) return;
+    setUnlockingAdmin(true);
+    try {
+      const res = await api.admin.testUnlock(offer.slug);
+      await onRefreshOrders();
+      onShowToast('Mode Tes Admin aktif! Bebas ganti foto & tes ekspor MP4.');
+      onNavigate(`#edit/${res.order.orderId}/${offer.slug}`);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal membuka akses tes Admin.');
+    } finally {
+      setUnlockingAdmin(false);
     }
   };
 
@@ -400,7 +541,11 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
 
   const handleStartRender = async () => {
     if (!order) {
-      onBuyNow(offer.slug);
+      if (isAdmin) {
+        await handleAdminTestUnlock();
+      } else {
+        onBuyNow(offer.slug);
+      }
       return;
     }
     if (order.remainingQuota <= 0) {
@@ -435,8 +580,7 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
     orange: 'bg-[#FF4D00]',
   };
 
-  const isRenderingNow =
-    Boolean(activeJob) && (activeJob?.status === 'queued' || activeJob?.status === 'running');
+  const isRenderingNow = Boolean(activeJob) && isJobActiveStatus(activeJob?.status);
 
   return (
     <div className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 sm:pt-7 space-y-5">
@@ -509,14 +653,27 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => onBuyNow(offer.slug)}
-              className="keycap-primary px-4 py-2 text-xs font-bold"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              <span>Beli Preset Ini ({formatRupiah(offer.price)}) ↗</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={unlockingAdmin}
+                  onClick={() => void handleAdminTestUnlock()}
+                  className="keycap-dark px-3.5 py-2 text-xs font-bold"
+                >
+                  <Shield className="h-3.5 w-3.5 text-[#00A859]" />
+                  <span>{unlockingAdmin ? 'Membuka...' : 'Buka Tes Admin (Gratis)'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onBuyNow(offer.slug)}
+                className="keycap-primary px-4 py-2 text-xs font-bold"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>Beli Preset Ini ({formatRupiah(offer.price)}) ↗</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -526,16 +683,30 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
         <div className="rounded-xl border border-[#D99B16] bg-[#D99B16]/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#18191B]">
             <strong>Mode Intip Editor:</strong> Kamu bisa mencoba ganti teks, upload foto contoh, dan
-            lihat <strong>Frame Asli (Live)</strong> secara bebas. Untuk ekspor MP4 60 FPS tanpa
-            watermark, beli preset via QRIS.
+            lihat <strong>Frame Asli (Live)</strong> secara bebas.{' '}
+            {isAdmin
+              ? 'Sebagai Admin, kamu bisa membuka akses tes gratis untuk uji ganti foto & ekspor MP4.'
+              : 'Untuk ekspor MP4 60 FPS tanpa watermark, beli preset via QRIS.'}
           </p>
-          <button
-            type="button"
-            onClick={() => onBuyNow(offer.slug)}
-            className="keycap-dark px-3.5 py-1.5 text-xs font-bold shrink-0"
-          >
-            Buka Kunci & Render MP4 ↗
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={unlockingAdmin}
+                onClick={() => void handleAdminTestUnlock()}
+                className="keycap-primary px-3.5 py-1.5 text-xs font-bold"
+              >
+                {unlockingAdmin ? 'Membuka...' : 'Buka Akses Tes Admin (Gratis) 🔓'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onBuyNow(offer.slug)}
+              className="keycap-dark px-3.5 py-1.5 text-xs font-bold"
+            >
+              Buka Kunci & Render MP4 ↗
+            </button>
+          </div>
         </div>
       )}
 
@@ -610,6 +781,12 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
             </div>
 
             {/* Monitor Screen */}
+            <audio
+              ref={liveAudioRef}
+              src={config.audioUrl || offer.defaultAudio}
+              preload="metadata"
+              className="hidden"
+            />
             <div
               className={`mx-auto w-full ${monitorAspectClass} overflow-hidden rounded-xl border-2 border-[#262A24] bg-[#121316] shadow-inner relative`}
             >
@@ -637,7 +814,8 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => setMuted((m) => !m)}
+                      onClick={handleToggleMute}
+                      title={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
                       className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/70 text-white cursor-pointer"
                     >
                       {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -668,7 +846,7 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.16 }}
-                    className="h-full w-full"
+                    className="relative h-full w-full"
                   >
                     <LivePreviewStage
                       offer={offer}
@@ -678,6 +856,14 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
                       aspectOverride={aspectKey}
                       updatingStill={updatingStill}
                     />
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      title={muted ? 'Nyalakan Musik Live' : 'Matikan Musik Live'}
+                      className="absolute right-2.5 top-2.5 z-20 flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/70 text-white cursor-pointer"
+                    >
+                      {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -742,15 +928,15 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
                   onClick={handleTogglePlay}
                   className="keycap-dark flex-1 py-2 text-xs font-bold"
                 >
-                  {playing && monitorMode === 'video' ? (
+                  {playing ? (
                     <>
                       <Pause className="h-3.5 w-3.5 text-[#FF4D00]" />
-                      <span>Jeda Video</span>
+                      <span>{monitorMode === 'live' ? 'Jeda Live' : 'Jeda Video'}</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-3.5 w-3.5 text-[#00A859]" />
-                      <span>Putar Contoh</span>
+                      <span>{monitorMode === 'live' ? 'Putar Live + Musik' : 'Putar Contoh'}</span>
                     </>
                   )}
                 </button>
@@ -829,11 +1015,17 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
 
                     <div className="lcd-screen p-3.5 space-y-1.5 font-mono-tech text-xs">
                       <p className="font-bold text-[#19241B]">{activeJob.stage}</p>
-                      <div className="flex justify-between text-[11px] text-[#546656]">
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#546656]">
                         <span>
                           FRAME: {activeJob.currentFrame ?? 0} / {activeJob.totalFrames ?? offer.totalFrames}
                         </span>
-                        <span>ETA: ~{activeJob.etaSec ?? 0}s</span>
+                        <span>BERJALAN: {formatElapsed(elapsedSec)}</span>
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] font-bold text-[#19241B]">
+                        <span>ESTIMASI SISA: {formatEtaHuman(activeJob.etaSec)}</span>
+                        <span className="font-normal text-[#546656]">
+                          Simpan {BRAND_CONFIG.retentionHours} jam
+                        </span>
                       </div>
                     </div>
 
@@ -1419,7 +1611,11 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
                       ? order.remainingQuota > 0
                         ? `Render Video MP4 (Sisa ${order.remainingQuota})`
                         : 'Kuota Habis — Beli +5 Kuota'
-                      : 'Beli Preset untuk Render MP4'}
+                      : isAdmin
+                        ? unlockingAdmin
+                          ? 'Membuka Akses Admin...'
+                          : 'Buka Akses Tes Admin (Gratis) 🔓'
+                        : 'Beli Preset untuk Render MP4'}
                   </span>
                 </button>
               </div>

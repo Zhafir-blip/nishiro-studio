@@ -273,6 +273,7 @@ export function App() {
           catalog={catalog}
           slug={slug}
           order={owned}
+          isAdmin={user?.role === 'admin'}
           onNavigate={navigate}
           onBuyNow={(s) => openPresetQrisCheckout([s])}
           onTopUpQuota={openQuotaTopUp}
@@ -292,6 +293,7 @@ export function App() {
           catalog={catalog}
           slug={slug}
           order={owned}
+          isAdmin={user?.role === 'admin'}
           onNavigate={navigate}
           onBuyNow={(s) => openPresetQrisCheckout([s])}
           onTopUpQuota={openQuotaTopUp}

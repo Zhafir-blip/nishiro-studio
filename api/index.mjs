@@ -597,6 +597,57 @@ var TEMPLATE_SCHEMAS = {
 function getSchemaBySlug(slug) {
   return TEMPLATE_SCHEMAS[slug];
 }
+function getSchemaOrFallback(offer) {
+  if (TEMPLATE_SCHEMAS[offer.slug]) {
+    return TEMPLATE_SCHEMAS[offer.slug];
+  }
+  return {
+    slug: offer.slug,
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "photo1", label: "Foto Utama 01", hint: "Foto pembuka di awal video", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo2", label: "Foto Kedua 02", hint: "Foto transisi tengah video", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo3", label: "Foto Penutup 03", hint: "Foto frame terakhir", supportsCrop: true, defaultCrop: "center" }
+    ],
+    textFields: [
+      { key: "songTitle", label: "Judul Lagu / Subjudul", placeholder: offer.defaultAudioTitle, type: "text", maxLength: 42, group: "Teks Utama" },
+      { key: "watermarkTag", label: "Tag Kreator / Watermark", placeholder: "@username", type: "text", maxLength: 32, group: "Teks Utama" }
+    ],
+    colorFields: [
+      { key: "accentColor", label: "Warna Aksen", swatches: ["#FF4D00", "#6A9E5B", "#2E6BE6", "#18191B"] }
+    ],
+    scenes: [
+      { id: "s1", code: "CH-01", label: "Opening Scene", timeSec: 0, description: "Visual pembuka preset" },
+      { id: "s2", code: "CH-02", label: "Mid Transition", timeSec: Math.round(offer.durationSec * 0.45), description: "Transisi tengah video" },
+      { id: "s3", code: "CH-03", label: "Ending Scene", timeSec: Math.round(offer.durationSec * 0.8), description: "Frame penutup" }
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo1: offer.posterImage || "/samples/teh-hijau/teh-hijau-1.jpg",
+        photo2: "/samples/teh-hijau/teh-hijau-2.jpg",
+        photo3: "/samples/teh-hijau/teh-hijau-3.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        songTitle: offer.name,
+        watermarkTag: "@nishiro.studio"
+      },
+      colors: {
+        accentColor: "#FF4D00"
+      },
+      audioUrl: offer.defaultAudio || "/samples/audio/teh-hijau-20s.mp3",
+      audioFileName: offer.defaultAudioTitle || "Default Studio Track",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: offer.aspectRatio || "9:16",
+      stickerMode: "rounded",
+      stickerFraming: "upper",
+      calendarDay: 1
+    }
+  };
+}
 
 // server/db.ts
 ensureServerDirectories();
@@ -1043,6 +1094,7 @@ function requireAdmin(req, res, next) {
 }
 
 // server/routes/admin.ts
+import crypto6 from "node:crypto";
 import { Router } from "express";
 import multer from "multer";
 
@@ -2431,6 +2483,47 @@ adminRouter.post("/presets/signed-upload", async (req, res) => {
     });
   }
 });
+adminRouter.post("/test-unlock", async (req, res) => {
+  try {
+    const slug = String(req.body?.slug ?? "").trim();
+    if (!slug) {
+      res.status(400).json({ error: "Slug preset wajib dikirim." });
+      return;
+    }
+    const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
+    if (!offer) {
+      res.status(404).json({ error: "Preset tidak ditemukan." });
+      return;
+    }
+    const userId = req.user.id;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const existing = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, slug);
+    if (existing) {
+      if (Number(existing.remaining_quota) <= 0) {
+        db.prepare(
+          `UPDATE owned_orders SET remaining_quota = 10, total_quota = MAX(total_quota, 10), updated_at = ? WHERE order_id = ?`
+        ).run(now, String(existing.order_id));
+      }
+      const refreshed = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(String(existing.order_id));
+      res.json({ order: mapOwnedOrderRow(refreshed) });
+      return;
+    }
+    const schema = getSchemaOrFallback(offer);
+    const orderId = `ORD-ADM-${crypto6.randomBytes(3).toString("hex").toUpperCase()}`;
+    db.prepare(
+      `INSERT INTO owned_orders (
+        order_id, user_id, slug, remaining_quota, total_quota,
+        purchased_at, updated_at, config_json
+      ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
+    ).run(orderId, userId, slug, now, now, JSON.stringify(schema.defaults));
+    const created = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
+    res.json({ order: mapOwnedOrderRow(created) });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal membuka akses tes Admin."
+    });
+  }
+});
 adminRouter.post("/presets/upload", uploadPresetMemory.single("file"), async (req, res) => {
   try {
     if (!req.file) {
@@ -2451,7 +2544,7 @@ adminRouter.post("/presets/upload", uploadPresetMemory.single("file"), async (re
 });
 
 // server/routes/auth.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import { Router as Router2 } from "express";
 var authRouter = Router2();
 var COOKIE_OPTIONS = {
@@ -2516,8 +2609,8 @@ authRouter.post("/google", async (req, res) => {
       `UPDATE users SET name = ?, avatar_url = ?, role = ?, avatar_initials = ? WHERE id = ?`
     ).run(displayName, avatarUrl, nextRole, makeInitials(displayName), userId);
   } else {
-    userId = `usr_${crypto6.randomBytes(6).toString("hex")}`;
-    const randomPw = crypto6.randomBytes(32).toString("hex");
+    userId = `usr_${crypto7.randomBytes(6).toString("hex")}`;
+    const randomPw = crypto7.randomBytes(32).toString("hex");
     const now = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare(
       `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
@@ -2560,7 +2653,7 @@ authRouter.post("/register", (req, res) => {
     res.status(409).json({ error: "Email sudah terdaftar. Silakan masuk." });
     return;
   }
-  const id = `usr_${crypto6.randomBytes(6).toString("hex")}`;
+  const id = `usr_${crypto7.randomBytes(6).toString("hex")}`;
   const initials = makeInitials(name);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
@@ -2619,7 +2712,7 @@ authRouter.post("/logout", (req, res) => {
 });
 
 // server/routes/cloud.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 import fs4 from "node:fs";
 import path5 from "node:path";
 import { Router as Router3 } from "express";
@@ -2785,7 +2878,7 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
   const totalFrames = testClip ? Math.min(offer.totalFrames, 300) : offer.totalFrames;
   const resolutionLabel = testClip ? "Tes Cepat 5 Detik (540p)" : chosenPreset?.resolution ?? `${offer.width} \xD7 ${offer.height}`;
   const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
-  const jobId = `job_${Date.now()}_${crypto7.randomBytes(3).toString("hex")}`;
+  const jobId = `job_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     `INSERT INTO render_jobs (
@@ -2909,7 +3002,7 @@ cloudRouter.post("/webhook/render-complete", (req, res) => {
 });
 
 // server/routes/payments.ts
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 import { Router as Router4 } from "express";
 
 // server/services/notifier.ts
@@ -3045,7 +3138,7 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
     }
     const uniqueCode = 100 + Math.floor(Math.random() * 800);
     const totalPaid = Math.max(0, subtotal - discount) + uniqueCode;
-    const txId = `tx_${crypto8.randomBytes(6).toString("hex")}`;
+    const txId = `tx_${crypto9.randomBytes(6).toString("hex")}`;
     const txCode = `NS-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const charge = await createQrisCharge({

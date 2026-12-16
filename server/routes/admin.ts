@@ -1,5 +1,8 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import multer from 'multer';
+import { getOfferBySlug } from '../../src/data/catalog';
+import { getSchemaOrFallback } from '../../src/data/schemas';
 import {
   GOOGLE_CLIENT_ID,
   PAYMENT_PROVIDER,
@@ -13,6 +16,7 @@ import { requireAdmin } from '../middleware/auth';
 import {
   createSignedPresetUpload,
   deleteCatalogPreset,
+  getCatalogOfferBySlug,
   isSupabaseConfigured,
   listCatalog,
   normalizePresetPayload,
@@ -231,6 +235,57 @@ adminRouter.post('/presets/signed-upload', async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal membuat signed upload URL.',
+    });
+  }
+});
+
+adminRouter.post('/test-unlock', async (req, res) => {
+  try {
+    const slug = String(req.body?.slug ?? '').trim();
+    if (!slug) {
+      res.status(400).json({ error: 'Slug preset wajib dikirim.' });
+      return;
+    }
+
+    const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
+    if (!offer) {
+      res.status(404).json({ error: 'Preset tidak ditemukan.' });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const now = new Date().toISOString();
+    const existing = db
+      .prepare('SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?')
+      .get(userId, slug);
+
+    if (existing) {
+      if (Number(existing.remaining_quota) <= 0) {
+        db.prepare(
+          `UPDATE owned_orders SET remaining_quota = 10, total_quota = MAX(total_quota, 10), updated_at = ? WHERE order_id = ?`
+        ).run(now, String(existing.order_id));
+      }
+      const refreshed = db
+        .prepare('SELECT * FROM owned_orders WHERE order_id = ?')
+        .get(String(existing.order_id))!;
+      res.json({ order: mapOwnedOrderRow(refreshed) });
+      return;
+    }
+
+    const schema = getSchemaOrFallback(offer);
+    const orderId = `ORD-ADM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    db.prepare(
+      `INSERT INTO owned_orders (
+        order_id, user_id, slug, remaining_quota, total_quota,
+        purchased_at, updated_at, config_json
+      ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
+    ).run(orderId, userId, slug, now, now, JSON.stringify(schema.defaults));
+
+    const created = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(orderId)!;
+    res.json({ order: mapOwnedOrderRow(created) });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal membuka akses tes Admin.',
     });
   }
 });

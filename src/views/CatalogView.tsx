@@ -41,11 +41,28 @@ const CatalogCard: React.FC<{
 
   const toggleVideo = () => {
     if (offer.comingSoon || !videoRef.current) return;
-    if (videoRef.current.paused) {
-      videoRef.current.play().then(() => setPlaying(true)).catch(() => {});
+    const vid = videoRef.current;
+    if (vid.paused) {
+      vid.muted = false;
+      vid.volume = 1;
+      setMuted(false);
+      vid.play().then(() => setPlaying(true)).catch(() => {
+        vid.muted = true;
+        setMuted(true);
+        vid.play().then(() => setPlaying(true)).catch(() => {});
+      });
     } else {
-      videoRef.current.pause();
+      vid.pause();
       setPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+      videoRef.current.volume = next ? 0 : 1;
     }
   };
 
@@ -133,8 +150,9 @@ const CatalogCard: React.FC<{
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMuted((m) => !m)}
+                  onClick={toggleMute}
                   className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/20 bg-black/70 text-white hover:bg-black cursor-pointer"
+                  title={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
                 >
                   {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                 </button>
