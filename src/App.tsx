@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { HARDWARE_SPRING } from './components/ui/MotionPrimitives';
-import { BRAND_CONFIG } from './config/brand';
+import { applyStoreSettings, BRAND_CONFIG } from './config/brand';
 import { getOfferBySlug, TEMPLATE_CATALOG } from './data/catalog';
 import { api } from './services/api';
 import { Navbar } from './components/ui/Navbar';
@@ -54,6 +54,7 @@ export function App() {
   const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
   const [catalog, setCatalog] = useState<TemplateOffer[]>(TEMPLATE_CATALOG);
   const [health, setHealth] = useState<BackendHealth | null>(null);
+  const [, setSettingsVersion] = useState(0);
 
   const [authOpen, setAuthOpen] = useState(false);
   const [qrisRequest, setQrisRequest] = useState<QrisCheckoutRequest | null>(null);
@@ -85,13 +86,18 @@ export function App() {
 
   const refreshStatsAndHealth = useCallback(async () => {
     try {
-      const [h, st, cat] = await Promise.all([
+      const [h, st, cat, cfg] = await Promise.all([
         api.health(),
         api.payments.stats(),
         api.catalog.list().catch(() => null),
+        api.settings().catch(() => null),
       ]);
       setHealth(h);
       setSoldCounts(st.soldCounts);
+      if (cfg?.settings) {
+        applyStoreSettings(cfg.settings);
+        setSettingsVersion((v) => v + 1);
+      }
       if (cat && Array.isArray(cat.presets)) {
         setCatalog(cat.presets);
         const activeSlugs = new Set(

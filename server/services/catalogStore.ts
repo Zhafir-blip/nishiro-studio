@@ -86,7 +86,9 @@ export async function listCatalog(): Promise<TemplateOffer[]> {
 
   const customItems: { offer: TemplateOffer; updatedAt: string }[] = [];
   for (const row of rows) {
-    if (builtInSlugs.has(String(row.slug))) continue;
+    const slug = String(row.slug);
+    if (slug.startsWith('__')) continue;
+    if (builtInSlugs.has(slug)) continue;
     if (row.is_deleted === 1 || row.is_deleted === true) continue;
     const parsed = parseOffer(row.data_json);
     if (parsed) {
@@ -249,6 +251,7 @@ export async function upsertCatalogPreset(offer: TemplateOffer): Promise<Templat
 }
 
 export async function deleteCatalogPreset(slug: string): Promise<void> {
+  if (slug.startsWith('__')) return;
   const builtIn = TEMPLATE_CATALOG.find((item) => item.slug === slug);
   const now = new Date().toISOString();
 
@@ -304,10 +307,10 @@ export async function deleteCatalogPreset(slug: string): Promise<void> {
 }
 
 export async function restoreBuiltInPresets(): Promise<TemplateOffer[]> {
-  db.prepare('DELETE FROM catalog_presets WHERE is_deleted = 1').run();
+  db.prepare(`DELETE FROM catalog_presets WHERE is_deleted = 1 AND slug NOT LIKE '__%'`).run();
   if (isSupabaseConfigured()) {
     const resp = await fetch(
-      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true`,
+      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true&slug=not.like.__*`,
       {
         method: 'DELETE',
         headers: supabaseHeaders(),

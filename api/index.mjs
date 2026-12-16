@@ -102,6 +102,7 @@ var BRAND_CONFIG = {
   topUpQuotaPrice: 5e3,
   promoCode: "NISHIRO5K",
   promoDiscount: 5e3,
+  promoMinSpend: 15e3,
   retentionHours: 48
 };
 
@@ -1062,7 +1063,9 @@ async function listCatalog() {
   }
   const customItems = [];
   for (const row of rows) {
-    if (builtInSlugs.has(String(row.slug))) continue;
+    const slug = String(row.slug);
+    if (slug.startsWith("__")) continue;
+    if (builtInSlugs.has(slug)) continue;
     if (row.is_deleted === 1 || row.is_deleted === true) continue;
     const parsed = parseOffer(row.data_json);
     if (parsed) {
@@ -1174,6 +1177,7 @@ async function upsertCatalogPreset(offer) {
   return offer;
 }
 async function deleteCatalogPreset(slug) {
+  if (slug.startsWith("__")) return;
   const builtIn = TEMPLATE_CATALOG.find((item) => item.slug === slug);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   if (builtIn) {
@@ -1224,10 +1228,10 @@ async function deleteCatalogPreset(slug) {
   }
 }
 async function restoreBuiltInPresets() {
-  db.prepare("DELETE FROM catalog_presets WHERE is_deleted = 1").run();
+  db.prepare(`DELETE FROM catalog_presets WHERE is_deleted = 1 AND slug NOT LIKE '__%'`).run();
   if (isSupabaseConfigured()) {
     const resp = await fetch(
-      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true`,
+      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true&slug=not.like.__*`,
       {
         method: "DELETE",
         headers: supabaseHeaders(),
@@ -2107,6 +2111,46 @@ async function listRecentOwnedOrders(limit = 50) {
   const rows = db.prepare(`SELECT * FROM owned_orders ORDER BY updated_at DESC LIMIT ?`).all(limit);
   return rows.map((r) => mapStoredOrderBase(r));
 }
+async function deleteOwnedOrderById(orderId) {
+  try {
+    db.prepare("DELETE FROM owned_orders WHERE order_id = ?").run(orderId);
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/owned_orders?order_id=eq.${encodeURIComponent(orderId)}`,
+      {
+        method: "DELETE",
+        headers: supabaseHeaders3(),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menghapus order di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+}
+async function deleteTransactionById(txId) {
+  try {
+    db.prepare("DELETE FROM transactions WHERE id = ?").run(txId);
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/transactions?id=eq.${encodeURIComponent(txId)}`,
+      {
+        method: "DELETE",
+        headers: supabaseHeaders3(),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menghapus transaksi di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+}
 async function createTransactionRecord(params) {
   try {
     db.prepare(
@@ -2643,6 +2687,112 @@ function verifyMidtransSignature(orderId, statusCode, grossAmount, signatureKey)
   const raw = `${orderId}${statusCode}${grossAmount}${MIDTRANS_SERVER_KEY}`;
   const expected = crypto5.createHash("sha512").update(raw).digest("hex");
   return expected === signatureKey;
+}
+
+// server/services/storeSettings.ts
+var STORE_SETTINGS_SLUG = "__store_settings__";
+function supabaseHeaders4(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    ...extra ?? {}
+  };
+}
+function getDefaultStoreSettings() {
+  return {
+    storeName: BRAND_CONFIG.name,
+    tagline: BRAND_CONFIG.tagline,
+    whatsappNumber: BRAND_CONFIG.whatsappNumber,
+    whatsappDefaultMessage: BRAND_CONFIG.whatsappDefaultMessage,
+    promoCode: BRAND_CONFIG.promoCode,
+    promoDiscount: BRAND_CONFIG.promoDiscount,
+    promoMinSpend: BRAND_CONFIG.promoMinSpend,
+    topUpQuotaAmount: BRAND_CONFIG.topUpQuotaAmount,
+    topUpQuotaPrice: BRAND_CONFIG.topUpQuotaPrice
+  };
+}
+function normalizeStoreSettings(input) {
+  const def = getDefaultStoreSettings();
+  const cleanWa = String(input.whatsappNumber ?? def.whatsappNumber).replace(/[^0-9]/g, "").replace(/^0/, "62");
+  return {
+    storeName: String(input.storeName ?? def.storeName).trim() || def.storeName,
+    tagline: String(input.tagline ?? def.tagline).trim() || def.tagline,
+    whatsappNumber: cleanWa.length >= 9 ? cleanWa : def.whatsappNumber,
+    whatsappDefaultMessage: String(input.whatsappDefaultMessage ?? def.whatsappDefaultMessage).trim() || def.whatsappDefaultMessage,
+    promoCode: String(input.promoCode ?? def.promoCode).trim().toUpperCase().replace(/\s+/g, ""),
+    promoDiscount: Math.max(0, Math.round(Number(input.promoDiscount ?? def.promoDiscount) || 0)),
+    promoMinSpend: Math.max(0, Math.round(Number(input.promoMinSpend ?? def.promoMinSpend) || 0)),
+    topUpQuotaAmount: Math.max(
+      1,
+      Math.min(50, Math.round(Number(input.topUpQuotaAmount ?? def.topUpQuotaAmount) || def.topUpQuotaAmount))
+    ),
+    topUpQuotaPrice: Math.max(
+      1e3,
+      Math.round(Number(input.topUpQuotaPrice ?? def.topUpQuotaPrice) || def.topUpQuotaPrice)
+    )
+  };
+}
+async function getStoreSettings() {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/catalog_presets?slug=eq.${encodeURIComponent(STORE_SETTINGS_SLUG)}&select=data_json&limit=1`,
+        {
+          headers: supabaseHeaders4({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]?.data_json) {
+          const parsed = typeof rows[0].data_json === "string" ? JSON.parse(rows[0].data_json) : rows[0].data_json;
+          return normalizeStoreSettings(parsed);
+        }
+      }
+    } catch {
+    }
+  }
+  try {
+    const row = db.prepare("SELECT data_json FROM catalog_presets WHERE slug = ?").get(STORE_SETTINGS_SLUG);
+    if (row?.data_json) {
+      return normalizeStoreSettings(JSON.parse(String(row.data_json)));
+    }
+  } catch {
+  }
+  return getDefaultStoreSettings();
+}
+async function saveStoreSettings(input) {
+  const normalized = normalizeStoreSettings(input);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    db.prepare(
+      `INSERT INTO catalog_presets (slug, data_json, is_deleted, updated_at)
+       VALUES (?, ?, 0, ?)
+       ON CONFLICT(slug) DO UPDATE SET data_json = excluded.data_json, is_deleted = 0, updated_at = excluded.updated_at`
+    ).run(STORE_SETTINGS_SLUG, JSON.stringify(normalized), now);
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/catalog_presets?on_conflict=slug`, {
+      method: "POST",
+      headers: supabaseHeaders4({
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=representation"
+      }),
+      body: JSON.stringify({
+        slug: STORE_SETTINGS_SLUG,
+        data_json: normalized,
+        is_deleted: false,
+        updated_at: now
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menyimpan pengaturan toko ke Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+  }
+  return normalized;
 }
 
 // server/services/renderWorker.ts
@@ -3360,6 +3510,16 @@ adminRouter.post("/transactions/:txId/approve", async (req, res) => {
     });
   }
 });
+adminRouter.delete("/transactions/:txId", async (req, res) => {
+  try {
+    await deleteTransactionById(String(req.params.txId));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menghapus transaksi."
+    });
+  }
+});
 adminRouter.post("/orders/:orderId/grant-quota", async (req, res) => {
   try {
     const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
@@ -3372,6 +3532,36 @@ adminRouter.post("/orders/:orderId/grant-quota", async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal menambah kuota order."
+    });
+  }
+});
+adminRouter.delete("/orders/:orderId", async (req, res) => {
+  try {
+    await deleteOwnedOrderById(String(req.params.orderId));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menghapus order."
+    });
+  }
+});
+adminRouter.get("/settings", async (_req, res) => {
+  try {
+    const settings = await getStoreSettings();
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat pengaturan toko."
+    });
+  }
+});
+adminRouter.post("/settings", async (req, res) => {
+  try {
+    const settings = await saveStoreSettings(req.body ?? {});
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menyimpan pengaturan toko."
     });
   }
 });
@@ -4206,6 +4396,7 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
   try {
     const user = req.user;
     await ensureUserPersisted(user);
+    const storeSettings = await getStoreSettings();
     const type = req.body?.type === "quota" ? "quota" : "preset";
     const promoCode = String(req.body?.promoCode ?? "").trim().toUpperCase();
     const targetOrderId = req.body?.orderId ? String(req.body.orderId) : null;
@@ -4223,11 +4414,11 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
         return;
       }
       const offer = await getCatalogOfferBySlug(orderRow.slug) ?? getOfferBySlug(orderRow.slug);
-      subtotal = BRAND_CONFIG.topUpQuotaPrice;
+      subtotal = storeSettings.topUpQuotaPrice;
       items = [
         {
           slug: orderRow.slug,
-          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
+          name: `+${storeSettings.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
           price: subtotal
         }
       ];
@@ -4245,8 +4436,8 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
         res.status(400).json({ error: "Tidak ada preset valid yang dipilih." });
         return;
       }
-      if (promoCode === BRAND_CONFIG.promoCode && subtotal >= 15e3) {
-        discount = Math.min(subtotal, BRAND_CONFIG.promoDiscount);
+      if (storeSettings.promoCode && promoCode === storeSettings.promoCode && subtotal >= storeSettings.promoMinSpend) {
+        discount = Math.min(subtotal, storeSettings.promoDiscount);
       }
     }
     const uniqueCode = 100 + Math.floor(Math.random() * 800);
@@ -4432,6 +4623,16 @@ systemRouter.get("/catalog", async (_req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal memuat katalog preset."
+    });
+  }
+});
+systemRouter.get("/settings", async (_req, res) => {
+  try {
+    const settings = await getStoreSettings();
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat pengaturan toko."
     });
   }
 });

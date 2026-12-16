@@ -36,10 +36,15 @@ export const CartView: React.FC<CartViewProps> = ({
 
   const handleApplyPromo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (promoInput.trim().toUpperCase() === BRAND_CONFIG.promoCode) {
-      if (subtotal < 15000) {
+    if (
+      BRAND_CONFIG.promoCode &&
+      promoInput.trim().toUpperCase() === BRAND_CONFIG.promoCode
+    ) {
+      if (subtotal < BRAND_CONFIG.promoMinSpend) {
         setAppliedDiscount(0);
-        setPromoError('Kode promo berlaku untuk minimum belanja Rp 15.000.');
+        setPromoError(
+          `Kode promo berlaku untuk minimum belanja ${formatRupiah(BRAND_CONFIG.promoMinSpend)}.`
+        );
         return;
       }
       setAppliedDiscount(Math.min(subtotal, BRAND_CONFIG.promoDiscount));

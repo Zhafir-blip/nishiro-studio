@@ -656,6 +656,50 @@ export async function listRecentOwnedOrders(limit = 50): Promise<StoredOwnedOrde
   return rows.map((r) => mapStoredOrderBase(r as Record<string, unknown>));
 }
 
+export async function deleteOwnedOrderById(orderId: string): Promise<void> {
+  try {
+    db.prepare('DELETE FROM owned_orders WHERE order_id = ?').run(orderId);
+  } catch {
+    // ignore
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/owned_orders?order_id=eq.${encodeURIComponent(orderId)}`,
+      {
+        method: 'DELETE',
+        headers: supabaseHeaders(),
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`Gagal menghapus order di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+}
+
+export async function deleteTransactionById(txId: string): Promise<void> {
+  try {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+  } catch {
+    // ignore
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/transactions?id=eq.${encodeURIComponent(txId)}`,
+      {
+        method: 'DELETE',
+        headers: supabaseHeaders(),
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`Gagal menghapus transaksi di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+}
+
 /* ============================================================================
  * TRANSACTIONS
  * ========================================================================== */

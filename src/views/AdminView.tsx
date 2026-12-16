@@ -13,14 +13,16 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
+  Settings,
   Shield,
   Trash2,
   Upload,
   Wrench,
   X,
 } from 'lucide-react';
-import { formatRupiah } from '../config/brand';
+import { applyStoreSettings, BRAND_CONFIG, formatRupiah, type StoreSettings } from '../config/brand';
 import { api, type AdminOverviewResponse, type SoldBreakdownMap } from '../services/api';
 import type { AspectRatioKey, ProductType, TemplateOffer } from '../types/preset';
 
@@ -115,7 +117,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRefreshGlobal,
   onCatalogUpdated,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'presets'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'presets' | 'settings'>('overview');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [presets, setPresets] = useState<TemplateOffer[]>([]);
   const [soldBreakdown, setSoldBreakdown] = useState<SoldBreakdownMap>({});
@@ -123,6 +125,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [buildingBundle, setBuildingBundle] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [uploadingField, setUploadingField] = useState<'video' | 'poster' | 'digital' | null>(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState<PresetFormState>(EMPTY_PRESET_FORM);
@@ -130,7 +133,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [presetModalMode, setPresetModalMode] = useState<'create' | 'edit'>('create');
   const [formError, setFormError] = useState('');
   const [presetSearch, setPresetSearch] = useState('');
+  const [txFilter, setTxFilter] = useState<'all' | 'pending' | 'lunas'>('all');
+  const [txSearch, setTxSearch] = useState('');
   const [highlightSlug, setHighlightSlug] = useState<string | null>(null);
+  const [storeForm, setStoreForm] = useState<StoreSettings>({
+    storeName: BRAND_CONFIG.name,
+    tagline: BRAND_CONFIG.tagline,
+    whatsappNumber: BRAND_CONFIG.whatsappNumber,
+    whatsappDefaultMessage: BRAND_CONFIG.whatsappDefaultMessage,
+    promoCode: BRAND_CONFIG.promoCode,
+    promoDiscount: BRAND_CONFIG.promoDiscount,
+    promoMinSpend: BRAND_CONFIG.promoMinSpend,
+    topUpQuotaAmount: BRAND_CONFIG.topUpQuotaAmount,
+    topUpQuotaPrice: BRAND_CONFIG.topUpQuotaPrice,
+  });
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const openCreatePresetModal = () => {
@@ -174,14 +190,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setLoading(true);
     setError('');
     try {
-      const [overviewRes, presetsRes] = await Promise.all([
+      const [overviewRes, presetsRes, settingsRes] = await Promise.all([
         api.admin.overview(),
         api.admin.presets(),
+        api.admin.getSettings().catch(() => null),
       ]);
       setData(overviewRes);
       setPresets(presetsRes.presets);
       if (presetsRes.soldBreakdown) setSoldBreakdown(presetsRes.soldBreakdown);
       setStorageMode(presetsRes.storageMode);
+      if (settingsRes?.settings) {
+        setStoreForm(settingsRes.settings);
+        applyStoreSettings(settingsRes.settings);
+      }
       onCatalogUpdated?.(presetsRes.presets);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat console admin.');
@@ -205,6 +226,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleDeleteTx = async (txId: string, code: string) => {
+    if (!window.confirm(`Hapus transaksi "${code}" dari riwayat?`)) return;
+    try {
+      await api.admin.deleteTx(txId);
+      onShowToast(`Transaksi ${code} dihapus.`);
+      await fetchOverview();
+      onRefreshGlobal();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menghapus transaksi');
+    }
+  };
+
   const handleGrantQuota = async (orderId: string) => {
     try {
       await api.admin.grantQuota(orderId, 5);
@@ -213,6 +246,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
       onRefreshGlobal();
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Gagal tambah kuota');
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!window.confirm(`Hapus order "${orderId}" (misal order tes Admin)?`)) return;
+    try {
+      await api.admin.deleteOrder(orderId);
+      onShowToast(`Order ${orderId} berhasil dihapus.`);
+      await fetchOverview();
+      onRefreshGlobal();
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menghapus order');
+    }
+  };
+
+  const handleSaveStoreSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await api.admin.saveSettings(storeForm);
+      setStoreForm(res.settings);
+      applyStoreSettings(res.settings);
+      onRefreshGlobal();
+      onShowToast('Pengaturan toko berhasil disimpan permanen!');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan toko.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -411,6 +472,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
             >
               Kelola & Upload Preset ({presets.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-[#18191B] text-[#C9D6C5]'
+                  : 'text-[#585A60] hover:text-[#18191B]'
+              }`}
+            >
+              Pengaturan Toko
+            </button>
           </div>
 
           <button
@@ -462,15 +534,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <span>DIAGNOSTIK ENGINE SERVER</span>
               </div>
 
-              <button
-                type="button"
-                disabled={buildingBundle}
-                onClick={handleBuildBundle}
-                className="keycap-dark px-3.5 py-2 text-xs font-bold"
-              >
-                <Wrench className="h-3.5 w-3.5 text-[#FF4D00]" />
-                <span>{buildingBundle ? 'Building Bundle...' : 'Build Remotion Bundle'}</span>
-              </button>
+              {data.health.renderEngine !== 'github_actions' && (
+                <button
+                  type="button"
+                  disabled={buildingBundle}
+                  onClick={handleBuildBundle}
+                  className="keycap-dark px-3.5 py-2 text-xs font-bold"
+                >
+                  <Wrench className="h-3.5 w-3.5 text-[#FF4D00]" />
+                  <span>{buildingBundle ? 'Building Bundle...' : 'Build Remotion Bundle'}</span>
+                </button>
+              )}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 font-mono-tech text-xs">
@@ -563,79 +637,177 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Transactions & Owned Orders */}
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="module-panel p-5 space-y-3">
-              <p className="font-mono-tech text-xs font-bold text-[#18191B]">
-                TRANSAKSI QRIS & KLAIM RRN ({data.transactions.length})
-              </p>
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                {data.transactions.map((tx) => (
-                  <div
-                    key={tx.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C6C6BE] bg-[#FAF9F5] p-3.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-mono-tech font-bold text-[#18191B]">{tx.code}</p>
-                      <p className="text-[#585A60]">
-                        {tx.userName} ({tx.userEmail}) — {formatRupiah(tx.totalPaid)}
-                      </p>
-                      {tx.rrnClaim && (
-                        <p className="mt-1 font-mono-tech text-[11px] font-bold text-[#2E6BE6]">
-                          Klaim RRN: {tx.rrnClaim}
-                        </p>
-                      )}
-                    </div>
+            {(() => {
+              const pendingCount = data.transactions.filter((t) => t.status === 'PENDING').length;
+              const q = txSearch.trim().toLowerCase();
+              const filteredTxs = data.transactions.filter((tx) => {
+                if (txFilter === 'pending' && tx.status !== 'PENDING') return false;
+                if (txFilter === 'lunas' && tx.status !== 'LUNAS') return false;
+                if (
+                  q &&
+                  !tx.code.toLowerCase().includes(q) &&
+                  !tx.userEmail.toLowerCase().includes(q) &&
+                  !tx.userName.toLowerCase().includes(q) &&
+                  !(tx.rrnClaim || '').toLowerCase().includes(q)
+                ) {
+                  return false;
+                }
+                return true;
+              });
 
-                    {tx.status === 'LUNAS' ? (
-                      <span className="rounded bg-[#00A859]/15 px-2.5 py-1 font-mono-tech text-[11px] font-bold text-[#007E43]">
-                        LUNAS
-                      </span>
+              return (
+                <div className="module-panel p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-mono-tech text-xs font-bold text-[#18191B]">
+                      TRANSAKSI QRIS &amp; KLAIM RRN ({filteredTxs.length})
+                    </p>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'Semua' },
+                          { id: 'pending', label: `Pending (${pendingCount})` },
+                          { id: 'lunas', label: 'Lunas' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setTxFilter(tab.id)}
+                          className={`rounded-md px-2 py-1 font-mono-tech text-[10px] font-bold cursor-pointer ${
+                            txFilter === tab.id
+                              ? tab.id === 'pending' && pendingCount > 0
+                                ? 'bg-[#FF4D00] text-white'
+                                : 'bg-[#18191B] text-[#C9D6C5]'
+                              : 'bg-[#ECECE6] text-[#585A60] hover:text-[#18191B]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7E8087]" />
+                    <input
+                      type="text"
+                      value={txSearch}
+                      onChange={(e) => setTxSearch(e.target.value)}
+                      placeholder="Cari kode invoice, email, atau nomor RRN..."
+                      className="w-full rounded-lg border border-[#b4b4ab] bg-white pl-8 pr-3 py-1.5 text-xs focus:border-[#FF4D00] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                    {filteredTxs.length === 0 ? (
+                      <div className="module-well p-4 text-center text-xs text-[#585A60]">
+                        Belum ada transaksi pada filter ini.
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleApproveTx(tx.id)}
-                        className="keycap-primary px-3 py-1.5 text-xs font-bold"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Setujui & Buka Akses</span>
-                      </button>
+                      filteredTxs.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C6C6BE] bg-[#FAF9F5] p-3.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono-tech font-bold text-[#18191B]">{tx.code}</p>
+                            <p className="text-[#585A60]">
+                              {tx.userName} ({tx.userEmail}) — {formatRupiah(tx.totalPaid)}
+                            </p>
+                            {tx.rrnClaim && (
+                              <p className="mt-1 font-mono-tech text-[11px] font-bold text-[#2E6BE6]">
+                                Klaim RRN: {tx.rrnClaim}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {tx.status === 'LUNAS' ? (
+                              <span className="rounded bg-[#00A859]/15 px-2.5 py-1 font-mono-tech text-[11px] font-bold text-[#007E43]">
+                                LUNAS
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveTx(tx.id)}
+                                className="keycap-primary px-3 py-1.5 text-xs font-bold"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Setujui &amp; Buka Akses</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTx(tx.id, tx.code)}
+                              className="keycap px-2 py-1.5 text-[#AD3200]"
+                              title="Hapus transaksi (bersihkan data tes)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
+              );
+            })()}
 
             <div className="module-panel p-5 space-y-3">
               <p className="font-mono-tech text-xs font-bold text-[#18191B]">
-                ORDER PELANGGAN & KUOTA RENDER ({data.ownedOrders.length})
+                ORDER PELANGGAN &amp; KUOTA RENDER ({data.ownedOrders.length})
               </p>
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                {data.ownedOrders.map((ord) => (
-                  <div
-                    key={ord.orderId}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C6C6BE] bg-[#FAF9F5] p-3.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-mono-tech font-bold text-[#18191B]">
-                        {ord.orderId} · {ord.slug}
-                      </p>
-                      <p className="text-[#585A60]">
-                        {ord.userName} ({ord.userEmail})
-                      </p>
-                      <p className="font-mono-tech text-[11px] font-bold text-[#007E43]">
-                        Sisa Kuota: {ord.remainingQuota} / {ord.totalQuota}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleGrantQuota(ord.orderId)}
-                      className="keycap px-3 py-1.5 text-xs font-bold"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-[#FF4D00]" />
-                      <span>+5 Kuota</span>
-                    </button>
+              <div className="space-y-2.5 max-h-[430px] overflow-y-auto pr-1">
+                {data.ownedOrders.length === 0 ? (
+                  <div className="module-well p-4 text-center text-xs text-[#585A60]">
+                    Belum ada order aktif.
                   </div>
-                ))}
+                ) : (
+                  data.ownedOrders.map((ord) => (
+                    <div
+                      key={ord.orderId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C6C6BE] bg-[#FAF9F5] p-3.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-mono-tech font-bold text-[#18191B]">
+                            {ord.orderId} · {ord.slug}
+                          </p>
+                          {ord.orderId.startsWith('ORD-ADM-') && (
+                            <span className="rounded bg-[#2E6BE6]/15 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#1F4FB2]">
+                              TES ADMIN
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[#585A60]">
+                          {ord.userName} ({ord.userEmail})
+                        </p>
+                        <p className="font-mono-tech text-[11px] font-bold text-[#007E43]">
+                          Sisa Kuota: {ord.remainingQuota} / {ord.totalQuota}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleGrantQuota(ord.orderId)}
+                          className="keycap px-3 py-1.5 text-xs font-bold"
+                        >
+                          <Plus className="h-3.5 w-3.5 text-[#FF4D00]" />
+                          <span>+5 Kuota</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteOrder(ord.orderId)}
+                          className="keycap px-2 py-1.5 text-[#AD3200]"
+                          title="Hapus order (bersihkan order tes)"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -846,6 +1018,177 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         );
       })()}
+
+      {data && activeTab === 'settings' && (
+        <form onSubmit={handleSaveStoreSettings} className="module-panel p-5 sm:p-6 space-y-5 max-w-3xl">
+          <div className="border-b border-[#C6C6BE] pb-3">
+            <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase text-[#FF4D00]">
+              <Settings className="h-3.5 w-3.5" />
+              <span>PENGATURAN TOKO // TERSIMPAN PERMANEN DI SUPABASE</span>
+            </div>
+            <h2 className="font-display text-lg font-bold text-[#18191B]">
+              Atur WhatsApp Admin, Kode Promo &amp; Identitas Toko
+            </h2>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                Nama Toko
+              </label>
+              <input
+                type="text"
+                value={storeForm.storeName}
+                onChange={(e) => setStoreForm((p) => ({ ...p, storeName: e.target.value }))}
+                className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                Nomor WhatsApp Admin (format 628...)
+              </label>
+              <input
+                type="text"
+                value={storeForm.whatsappNumber}
+                onChange={(e) => setStoreForm((p) => ({ ...p, whatsappNumber: e.target.value }))}
+                placeholder="6285188794067"
+                className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 font-mono-tech text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+              />
+              <p className="mt-1 font-mono-tech text-[10px] text-[#007E43]">
+                Link aktif: wa.me/{storeForm.whatsappNumber.replace(/[^0-9]/g, '').replace(/^0/, '62')}
+              </p>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                Tagline Toko
+              </label>
+              <input
+                type="text"
+                value={storeForm.tagline}
+                onChange={(e) => setStoreForm((p) => ({ ...p, tagline: e.target.value }))}
+                className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                Pesan Otomatis Tombol Hubungi Admin (WA)
+              </label>
+              <textarea
+                rows={2}
+                value={storeForm.whatsappDefaultMessage}
+                onChange={(e) =>
+                  setStoreForm((p) => ({ ...p, whatsappDefaultMessage: e.target.value }))
+                }
+                className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2 module-well p-4 space-y-3">
+              <span className="block font-mono-tech text-[10px] font-bold uppercase text-[#18191B]">
+                PENGATURAN KODE PROMO &amp; TOP-UP KUOTA RENDER
+              </span>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block font-mono-tech text-[10px] text-[#585A60] mb-1">
+                    Kode Promo (kosong = nonaktif)
+                  </label>
+                  <input
+                    type="text"
+                    value={storeForm.promoCode}
+                    onChange={(e) =>
+                      setStoreForm((p) => ({ ...p, promoCode: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="NISHIRO5K"
+                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs font-bold focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono-tech text-[10px] text-[#585A60] mb-1">
+                    Potongan Diskon (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={storeForm.promoDiscount}
+                    onChange={(e) =>
+                      setStoreForm((p) => ({ ...p, promoDiscount: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono-tech text-[10px] text-[#585A60] mb-1">
+                    Min. Belanja Promo (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={storeForm.promoMinSpend}
+                    onChange={(e) =>
+                      setStoreForm((p) => ({ ...p, promoMinSpend: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 pt-1">
+                <div>
+                  <label className="block font-mono-tech text-[10px] text-[#585A60] mb-1">
+                    Jumlah Kuota per Top-Up
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    step={1}
+                    value={storeForm.topUpQuotaAmount}
+                    onChange={(e) =>
+                      setStoreForm((p) => ({
+                        ...p,
+                        topUpQuotaAmount: Math.max(1, Number(e.target.value) || 5),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono-tech text-[10px] text-[#585A60] mb-1">
+                    Harga Top-Up Kuota (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1}
+                    value={storeForm.topUpQuotaPrice}
+                    onChange={(e) =>
+                      setStoreForm((p) => ({
+                        ...p,
+                        topUpQuotaPrice: Math.max(1000, Number(e.target.value) || 5000),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="keycap-primary px-6 py-3 text-xs font-bold"
+          >
+            <Save className="h-4 w-4" />
+            <span>{savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Toko ✓'}</span>
+          </button>
+        </form>
+      )}
 
       {/* Dedicated Modal Popup for Adding / Editing Preset */}
       <AnimatePresence>

@@ -18,6 +18,7 @@ import {
   settleTransactionAndUnlockAsync,
 } from '../services/commerceStore';
 import { notifyNewQrisOrder, notifyRrnClaim } from '../services/notifier';
+import { getStoreSettings } from '../services/storeSettings';
 import {
   createQrisCharge,
   getConfiguredQrisMeta,
@@ -70,6 +71,7 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
   try {
     const user = req.user!;
     await ensureUserPersisted(user);
+    const storeSettings = await getStoreSettings();
 
     const type = req.body?.type === 'quota' ? 'quota' : 'preset';
     const promoCode = String(req.body?.promoCode ?? '').trim().toUpperCase();
@@ -90,11 +92,11 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
         return;
       }
       const offer = (await getCatalogOfferBySlug(orderRow.slug)) ?? getOfferBySlug(orderRow.slug);
-      subtotal = BRAND_CONFIG.topUpQuotaPrice;
+      subtotal = storeSettings.topUpQuotaPrice;
       items = [
         {
           slug: orderRow.slug,
-          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
+          name: `+${storeSettings.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
           price: subtotal,
         },
       ];
@@ -112,8 +114,12 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
         res.status(400).json({ error: 'Tidak ada preset valid yang dipilih.' });
         return;
       }
-      if (promoCode === BRAND_CONFIG.promoCode && subtotal >= 15000) {
-        discount = Math.min(subtotal, BRAND_CONFIG.promoDiscount);
+      if (
+        storeSettings.promoCode &&
+        promoCode === storeSettings.promoCode &&
+        subtotal >= storeSettings.promoMinSpend
+      ) {
+        discount = Math.min(subtotal, storeSettings.promoDiscount);
       }
     }
 

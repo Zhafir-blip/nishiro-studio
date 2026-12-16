@@ -8,6 +8,7 @@ import {
   TELEGRAM_CHAT_ID,
 } from '../config';
 import { isSupabaseConfigured, listCatalog } from '../services/catalogStore';
+import { getStoreSettings } from '../services/storeSettings';
 import { getConfiguredQrisMeta } from '../services/paymentGateway';
 import {
   checkFfmpegAvailable,
@@ -54,6 +55,17 @@ systemRouter.get('/catalog', async (_req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal memuat katalog preset.',
+    });
+  }
+});
+
+systemRouter.get('/settings', async (_req, res) => {
+  try {
+    const settings = await getStoreSettings();
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat pengaturan toko.',
     });
   }
 });

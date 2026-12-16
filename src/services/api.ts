@@ -1,3 +1,4 @@
+import type { StoreSettings } from '../config/brand';
 import type {
   BackendHealth,
   DemoUser,
@@ -43,6 +44,7 @@ export interface AdminOverviewResponse {
 
 export const api = {
   health: () => requestJson<BackendHealth>('/api/health'),
+  settings: () => requestJson<{ settings: StoreSettings }>('/api/settings'),
 
   catalog: {
     list: () =>
@@ -177,10 +179,24 @@ export const api = {
       requestJson<{ transaction: TransactionRecord }>(`/api/admin/transactions/${txId}/approve`, {
         method: 'POST',
       }),
+    deleteTx: (txId: string) =>
+      requestJson<{ ok: boolean }>(`/api/admin/transactions/${encodeURIComponent(txId)}`, {
+        method: 'DELETE',
+      }),
     grantQuota: (orderId: string, amount = 5) =>
       requestJson<{ order: OwnedOrder }>(`/api/admin/orders/${orderId}/grant-quota`, {
         method: 'POST',
         body: JSON.stringify({ amount }),
+      }),
+    deleteOrder: (orderId: string) =>
+      requestJson<{ ok: boolean }>(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'DELETE',
+      }),
+    getSettings: () => requestJson<{ settings: StoreSettings }>('/api/admin/settings'),
+    saveSettings: (settings: Partial<StoreSettings>) =>
+      requestJson<{ settings: StoreSettings }>('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify(settings),
       }),
     prebuildBundle: (force = false) =>
       requestJson<{ ok: boolean; bundleReady: boolean }>('/api/admin/remotion/prebuild-bundle', {

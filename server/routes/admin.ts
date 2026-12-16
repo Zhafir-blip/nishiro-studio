@@ -32,6 +32,8 @@ import {
   adjustOwnedOrderQuota,
   computeRealtimeSoldStats,
   createOwnedOrder,
+  deleteOwnedOrderById,
+  deleteTransactionById,
   ensureUserPersisted,
   getOwnedOrderByUserAndSlug,
   getRevenueAndPaidStats,
@@ -41,6 +43,7 @@ import {
   settleTransactionAndUnlockAsync,
 } from '../services/commerceStore';
 import { getConfiguredQrisMeta } from '../services/paymentGateway';
+import { getStoreSettings, saveStoreSettings } from '../services/storeSettings';
 import {
   checkFfmpegAvailable,
   ensureRemotionBundle,
@@ -148,6 +151,17 @@ adminRouter.post('/transactions/:txId/approve', async (req, res) => {
   }
 });
 
+adminRouter.delete('/transactions/:txId', async (req, res) => {
+  try {
+    await deleteTransactionById(String(req.params.txId));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menghapus transaksi.',
+    });
+  }
+});
+
 adminRouter.post('/orders/:orderId/grant-quota', async (req, res) => {
   try {
     const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
@@ -160,6 +174,39 @@ adminRouter.post('/orders/:orderId/grant-quota', async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal menambah kuota order.',
+    });
+  }
+});
+
+adminRouter.delete('/orders/:orderId', async (req, res) => {
+  try {
+    await deleteOwnedOrderById(String(req.params.orderId));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menghapus order.',
+    });
+  }
+});
+
+adminRouter.get('/settings', async (_req, res) => {
+  try {
+    const settings = await getStoreSettings();
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat pengaturan toko.',
+    });
+  }
+});
+
+adminRouter.post('/settings', async (req, res) => {
+  try {
+    const settings = await saveStoreSettings(req.body ?? {});
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan toko.',
     });
   }
 });
