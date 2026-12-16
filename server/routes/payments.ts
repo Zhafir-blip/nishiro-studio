@@ -10,6 +10,7 @@ import {
   settleTransactionAndUnlock,
 } from '../db';
 import { requireAuth } from '../middleware/auth';
+import { getCatalogOfferBySlug } from '../services/catalogStore';
 import { notifyNewQrisOrder, notifyRrnClaim } from '../services/notifier';
 import {
   createQrisCharge,
@@ -96,7 +97,7 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
       const slugs = Array.isArray(req.body?.slugs) ? (req.body.slugs as string[]) : [];
       const uniqueSlugs = Array.from(new Set(slugs)).filter(Boolean);
       for (const slug of uniqueSlugs) {
-        const offer = getOfferBySlug(slug);
+        const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
         if (offer && !offer.comingSoon) {
           items.push({ slug: offer.slug, name: offer.name, price: offer.price });
           subtotal += offer.price;

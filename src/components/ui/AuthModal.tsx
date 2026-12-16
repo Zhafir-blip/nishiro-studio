@@ -239,7 +239,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthentic
   const handleUnconfiguredGoogleClick = () => {
     setError('');
     setInfoMessage(
-      'Google OAuth siap aktif begitu GOOGLE_CLIENT_ID (Web Client ID dari Google Cloud Console) diisi di Vercel / .env.'
+      'Login Google sedang disiapkan admin. Kamu masih bisa masuk atau daftar pakai Email & Password di bawah.'
     );
   };
 
@@ -263,7 +263,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthentic
             <div className="flex items-center justify-between border-b border-[#C6C6BE] bg-[#DCDCD4] px-5 py-3">
               <div className="flex items-center gap-2 font-mono-tech text-xs font-bold text-[#18191B]">
                 <span className="h-2 w-2 rounded-full bg-[#00A859]" />
-                <span>AUTH MODULE // {BRAND_CONFIG.name}</span>
+                <span>MASUK AKUN // {BRAND_CONFIG.name}</span>
               </div>
               <button
                 type="button"
@@ -275,22 +275,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthentic
             </div>
 
             <div className="p-6 space-y-4 max-h-[85vh] overflow-y-auto">
-              {/* Google Sign-In Section */}
+              {/* Google Sign-In Section (clean, no technical words) */}
               <div className="module-well p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#585A60]">
-                    MASUK INSTAN DENGAN GOOGLE
-                  </p>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono-tech text-[9px] font-bold ${
-                      providers?.googleEnabled
-                        ? 'bg-[#00A859]/15 text-[#007E43]'
-                        : 'bg-[#DCDCD4] text-[#585A60]'
-                    }`}
-                  >
-                    {providers?.googleEnabled ? 'OAUTH SIAP' : 'SETUP CLIENT ID'}
-                  </span>
-                </div>
+                <p className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#585A60]">
+                  MASUK CEPAT DENGAN GOOGLE
+                </p>
 
                 {providers?.googleEnabled ? (
                   <div className="flex flex-col items-center justify-center min-h-[42px]">
@@ -318,7 +307,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthentic
               <div className="flex items-center gap-2">
                 <div className="h-px flex-1 bg-[#C6C6BE]" />
                 <span className="font-mono-tech text-[10px] font-bold text-[#7E8087]">
-                  ATAU EMAIL & DEMO
+                  ATAU PAKAI EMAIL
                 </span>
                 <div className="h-px flex-1 bg-[#C6C6BE]" />
               </div>
@@ -419,7 +408,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, onAuthentic
                 </button>
               </form>
 
-              {providers?.allowDemoLogin !== false && (
+              {providers?.allowDemoLogin === true && (
                 <div className="module-well p-3 space-y-2">
                   <p className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#585A60]">
                     AKSES CEPAT DEMO

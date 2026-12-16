@@ -13,10 +13,11 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
 import { getOfferBySlug } from '../data/catalog';
-import { getSchemaBySlug } from '../data/schemas';
-import type { OwnedOrder } from '../types/preset';
+import { getSchemaOrFallback } from '../data/schemas';
+import type { OwnedOrder, TemplateOffer } from '../types/preset';
 
 interface PresetDetailViewProps {
+  catalog?: TemplateOffer[];
   slug: string;
   cart: string[];
   ownedOrders: OwnedOrder[];
@@ -26,6 +27,7 @@ interface PresetDetailViewProps {
 }
 
 export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
+  catalog,
   slug,
   cart,
   ownedOrders,
@@ -33,8 +35,8 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
   onAddToCart,
   onBuyNow,
 }) => {
-  const offer = getOfferBySlug(slug);
-  const schema = getSchemaBySlug(slug);
+  const offer = catalog?.find((o) => o.slug === slug) ?? getOfferBySlug(slug);
+  const schema = offer ? getSchemaOrFallback(offer) : undefined;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);

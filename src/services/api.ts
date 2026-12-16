@@ -4,6 +4,7 @@ import type {
   EditorConfigState,
   OwnedOrder,
   RenderJobRecord,
+  TemplateOffer,
   TransactionRecord,
 } from '../types/preset';
 
@@ -40,6 +41,11 @@ export interface AdminOverviewResponse {
 
 export const api = {
   health: () => requestJson<BackendHealth>('/api/health'),
+
+  catalog: {
+    list: () =>
+      requestJson<{ presets: TemplateOffer[]; storageMode: 'supabase' | 'local' }>('/api/catalog'),
+  },
 
   auth: {
     me: () => requestJson<{ user: DemoUser | null }>('/api/auth/me'),
@@ -176,5 +182,54 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ force }),
       }),
+    presets: () =>
+      requestJson<{ presets: TemplateOffer[]; storageMode: 'supabase' | 'local' }>(
+        '/api/admin/presets'
+      ),
+    savePreset: (preset: Partial<TemplateOffer> & { name: string; price: number }) =>
+      requestJson<{ preset: TemplateOffer; presets: TemplateOffer[] }>('/api/admin/presets', {
+        method: 'POST',
+        body: JSON.stringify(preset),
+      }),
+    deletePreset: (slug: string) =>
+      requestJson<{ ok: boolean; presets: TemplateOffer[] }>(
+        `/api/admin/presets/${encodeURIComponent(slug)}`,
+        { method: 'DELETE' }
+      ),
+    uploadPresetMedia: async (file: File): Promise<{ url: string; storage: 'supabase' | 'local' }> => {
+      const signed = await requestJson<{
+        mode: 'supabase_signed' | 'proxy';
+        signedUrl?: string;
+        publicUrl?: string;
+      }>('/api/admin/presets/signed-upload', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: file.name,
+          contentType: file.type || 'application/octet-stream',
+        }),
+      });
+
+      if (signed.mode === 'supabase_signed' && signed.signedUrl && signed.publicUrl) {
+        const putRes = await fetch(signed.signedUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-upsert': 'true',
+          },
+          body: file,
+        });
+        if (!putRes.ok) {
+          throw new Error(`Upload media ke cloud gagal (${putRes.status})`);
+        }
+        return { url: signed.publicUrl, storage: 'supabase' };
+      }
+
+      const fd = new FormData();
+      fd.append('file', file);
+      return requestJson<{ url: string; storage: 'supabase' | 'local' }>(
+        '/api/admin/presets/upload',
+        { method: 'POST', body: fd }
+      );
+    },
   },
 };

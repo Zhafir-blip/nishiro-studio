@@ -21,6 +21,7 @@ export const STORAGE_DIR = IS_SERVERLESS
 export const ORDERS_STORAGE_DIR = path.join(STORAGE_DIR, 'orders');
 export const STILLS_STORAGE_DIR = path.join(STORAGE_DIR, 'stills');
 export const RENDERS_STORAGE_DIR = path.join(STORAGE_DIR, 'renders');
+export const PRESETS_STORAGE_DIR = path.join(STORAGE_DIR, 'presets');
 export const TMP_STORAGE_DIR = path.join(STORAGE_DIR, 'tmp');
 export const REMOTION_BUNDLE_DIR = path.join(STORAGE_DIR, 'remotion-bundle');
 
@@ -86,15 +87,30 @@ export const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 export const TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || '').trim();
 
 export const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+export const ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN
+  ? process.env.ALLOW_DEMO_LOGIN === 'true'
+  : !IS_SERVERLESS;
+
+const defaultAdmins = ALLOW_DEMO_LOGIN
+  ? 'zhafirsulaiman2@gmail.com,admin@nishiro.studio'
+  : 'zhafirsulaiman2@gmail.com';
 export const ADMIN_EMAILS = new Set(
-  (process.env.ADMIN_EMAILS || 'admin@nishiro.studio,zhafirsulaiman2@gmail.com')
+  (process.env.ADMIN_EMAILS || defaultAdmins)
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean)
 );
-export const ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN
-  ? process.env.ALLOW_DEMO_LOGIN === 'true'
-  : true;
+
+export const SESSION_SECRET = (
+  process.env.SESSION_SECRET ||
+  process.env.RENDER_WEBHOOK_SECRET ||
+  'nishiro-studio-session-secret-2026'
+).trim();
+
+export const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+export const SUPABASE_SERVICE_ROLE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+).trim();
 
 export const MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || '';
 export const MIDTRANS_IS_PRODUCTION = process.env.MIDTRANS_IS_PRODUCTION === 'true';
@@ -106,6 +122,7 @@ export function ensureServerDirectories(): void {
     ORDERS_STORAGE_DIR,
     STILLS_STORAGE_DIR,
     RENDERS_STORAGE_DIR,
+    PRESETS_STORAGE_DIR,
     TMP_STORAGE_DIR,
   ].forEach((dir) => {
     fs.mkdirSync(dir, { recursive: true });

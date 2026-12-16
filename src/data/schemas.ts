@@ -1,4 +1,4 @@
-import type { EditorTabMeta, RenderPresetOption, TemplateSchema } from '../types/preset';
+import type { EditorTabMeta, RenderPresetOption, TemplateOffer, TemplateSchema } from '../types/preset';
 
 const BASE_TABS: EditorTabMeta[] = [
   { id: 'media', code: '01', label: 'FOTO & STIKER', color: 'blue' },
@@ -336,4 +336,56 @@ export const TEMPLATE_SCHEMAS: Record<string, TemplateSchema> = {
 
 export function getSchemaBySlug(slug: string): TemplateSchema | undefined {
   return TEMPLATE_SCHEMAS[slug];
+}
+
+export function getSchemaOrFallback(offer: TemplateOffer): TemplateSchema {
+  if (TEMPLATE_SCHEMAS[offer.slug]) {
+    return TEMPLATE_SCHEMAS[offer.slug];
+  }
+  return {
+    slug: offer.slug,
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: 'photo1', label: 'Foto Utama 01', hint: 'Foto pembuka di awal video', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo2', label: 'Foto Kedua 02', hint: 'Foto transisi tengah video', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo3', label: 'Foto Penutup 03', hint: 'Foto frame terakhir', supportsCrop: true, defaultCrop: 'center' },
+    ],
+    textFields: [
+      { key: 'songTitle', label: 'Judul Lagu / Subjudul', placeholder: offer.defaultAudioTitle, type: 'text', maxLength: 42, group: 'Teks Utama' },
+      { key: 'watermarkTag', label: 'Tag Kreator / Watermark', placeholder: '@username', type: 'text', maxLength: 32, group: 'Teks Utama' },
+    ],
+    colorFields: [
+      { key: 'accentColor', label: 'Warna Aksen', swatches: ['#FF4D00', '#6A9E5B', '#2E6BE6', '#18191B'] },
+    ],
+    scenes: [
+      { id: 's1', code: 'CH-01', label: 'Opening Scene', timeSec: 0, description: 'Visual pembuka preset' },
+      { id: 's2', code: 'CH-02', label: 'Mid Transition', timeSec: Math.round(offer.durationSec * 0.45), description: 'Transisi tengah video' },
+      { id: 's3', code: 'CH-03', label: 'Ending Scene', timeSec: Math.round(offer.durationSec * 0.8), description: 'Frame penutup' },
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo1: offer.posterImage || '/samples/teh-hijau/teh-hijau-1.jpg',
+        photo2: '/samples/teh-hijau/teh-hijau-2.jpg',
+        photo3: '/samples/teh-hijau/teh-hijau-3.jpg',
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        songTitle: offer.name,
+        watermarkTag: '@nishiro.studio',
+      },
+      colors: {
+        accentColor: '#FF4D00',
+      },
+      audioUrl: offer.defaultAudio || '/samples/audio/teh-hijau-20s.mp3',
+      audioFileName: offer.defaultAudioTitle || 'Default Studio Track',
+      audioStartSec: 0,
+      renderPresetId: '1080p60',
+      selectedAspect: offer.aspectRatio || '9:16',
+      stickerMode: 'rounded',
+      stickerFraming: 'upper',
+      calendarDay: 1,
+    },
+  };
 }

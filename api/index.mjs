@@ -1,6 +1,6 @@
 // server/app.ts
-import fs4 from "node:fs";
-import path5 from "node:path";
+import fs5 from "node:fs";
+import path6 from "node:path";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -22,6 +22,7 @@ var STORAGE_DIR = IS_SERVERLESS ? path.join(os.tmpdir(), "nishiro-storage") : pa
 var ORDERS_STORAGE_DIR = path.join(STORAGE_DIR, "orders");
 var STILLS_STORAGE_DIR = path.join(STORAGE_DIR, "stills");
 var RENDERS_STORAGE_DIR = path.join(STORAGE_DIR, "renders");
+var PRESETS_STORAGE_DIR = path.join(STORAGE_DIR, "presets");
 var TMP_STORAGE_DIR = path.join(STORAGE_DIR, "tmp");
 var REMOTION_BUNDLE_DIR = path.join(STORAGE_DIR, "remotion-bundle");
 var SAMPLES_DIR = path.join(ROOT_DIR, "public", "samples");
@@ -60,10 +61,14 @@ var RENDER_WEBHOOK_SECRET = (process.env.RENDER_WEBHOOK_SECRET || "").trim();
 var TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
 var TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || "").trim();
 var GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || "").trim();
+var ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN ? process.env.ALLOW_DEMO_LOGIN === "true" : !IS_SERVERLESS;
+var defaultAdmins = ALLOW_DEMO_LOGIN ? "zhafirsulaiman2@gmail.com,admin@nishiro.studio" : "zhafirsulaiman2@gmail.com";
 var ADMIN_EMAILS = new Set(
-  (process.env.ADMIN_EMAILS || "admin@nishiro.studio,zhafirsulaiman2@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
+  (process.env.ADMIN_EMAILS || defaultAdmins).split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
 );
-var ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN ? process.env.ALLOW_DEMO_LOGIN === "true" : true;
+var SESSION_SECRET = (process.env.SESSION_SECRET || process.env.RENDER_WEBHOOK_SECRET || "nishiro-studio-session-secret-2026").trim();
+var SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+var SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 var MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || "";
 var MIDTRANS_IS_PRODUCTION = process.env.MIDTRANS_IS_PRODUCTION === "true";
 function ensureServerDirectories() {
@@ -73,6 +78,7 @@ function ensureServerDirectories() {
     ORDERS_STORAGE_DIR,
     STILLS_STORAGE_DIR,
     RENDERS_STORAGE_DIR,
+    PRESETS_STORAGE_DIR,
     TMP_STORAGE_DIR
   ].forEach((dir) => {
     fs.mkdirSync(dir, { recursive: true });
@@ -675,6 +681,13 @@ db.exec(`
     FOREIGN KEY (order_id) REFERENCES owned_orders(order_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS catalog_presets (
+    slug TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
 `);
 try {
   db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT");
@@ -790,15 +803,6 @@ function mapUserRow(row) {
     avatarInitials: String(row.avatar_initials),
     avatarUrl: row.avatar_url ? String(row.avatar_url) : void 0
   };
-}
-function createSessionForUser(userId) {
-  const token = crypto.randomBytes(32).toString("hex");
-  const now = /* @__PURE__ */ new Date();
-  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1e3);
-  db.prepare(
-    `INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`
-  ).run(token, userId, expires.toISOString(), now.toISOString());
-  return token;
 }
 function mapRenderJobRow(row) {
   const id = String(row.id);
@@ -926,6 +930,57 @@ function settleTransactionAndUnlock(txId) {
   return updated ? mapTransactionRow(updated) : null;
 }
 
+// server/services/sessionToken.ts
+import crypto2 from "node:crypto";
+function hmacSign(data) {
+  return crypto2.createHmac("sha256", SESSION_SECRET).update(data).digest("base64url");
+}
+function signSessionCookie(user, ttlMs = 7 * 24 * 60 * 60 * 1e3) {
+  const payload = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    avatarInitials: user.avatarInitials,
+    avatarUrl: user.avatarUrl,
+    exp: Date.now() + ttlMs
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = hmacSign(encoded);
+  return `${encoded}.${sig}`;
+}
+function verifySessionCookie(token) {
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const encoded = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!encoded || !sig) return null;
+  const expected = hmacSign(encoded);
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expBuf = Buffer.from(expected, "utf8");
+  if (sigBuf.length !== expBuf.length || !crypto2.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed?.id || !parsed?.email || typeof parsed.exp !== "number" || parsed.exp <= Date.now()) {
+      return null;
+    }
+    const email = String(parsed.email).trim().toLowerCase();
+    const isAdmin = ADMIN_EMAILS.has(email) || ALLOW_DEMO_LOGIN && parsed.role === "admin";
+    return {
+      id: String(parsed.id),
+      name: String(parsed.name || email),
+      email,
+      role: isAdmin ? "admin" : "user",
+      avatarInitials: String(parsed.avatarInitials || "NS"),
+      avatarUrl: parsed.avatarUrl ? String(parsed.avatarUrl) : void 0
+    };
+  } catch {
+    return null;
+  }
+}
+
 // server/middleware/auth.ts
 var SESSION_COOKIE_NAME = "fd_session";
 function attachUser(req, _res, next) {
@@ -934,6 +989,27 @@ function attachUser(req, _res, next) {
   const bearerToken = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
   const token = typeof cookieToken === "string" && cookieToken ? cookieToken : bearerToken;
   if (!token) {
+    return next();
+  }
+  const signedUser = verifySessionCookie(token);
+  if (signedUser) {
+    try {
+      db.prepare(
+        `INSERT OR IGNORE INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
+         VALUES (?, ?, ?, 'signed-session-placeholder', ?, ?, ?, ?)`
+      ).run(
+        signedUser.id,
+        signedUser.name,
+        signedUser.email,
+        signedUser.role,
+        signedUser.avatarInitials || makeInitials(signedUser.name),
+        signedUser.avatarUrl ?? null,
+        (/* @__PURE__ */ new Date()).toISOString()
+      );
+    } catch {
+    }
+    req.user = signedUser;
+    req.sessionToken = token;
     return next();
   }
   const row = db.prepare(
@@ -968,9 +1044,254 @@ function requireAdmin(req, res, next) {
 
 // server/routes/admin.ts
 import { Router } from "express";
+import multer from "multer";
+
+// server/services/catalogStore.ts
+import crypto3 from "node:crypto";
+import fs2 from "node:fs";
+import path3 from "node:path";
+function isSupabaseConfigured() {
+  return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+}
+function supabaseHeaders(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    ...extra ?? {}
+  };
+}
+function parseOffer(raw) {
+  try {
+    const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj.slug !== "string" || typeof obj.name !== "string") return null;
+    return obj;
+  } catch {
+    return null;
+  }
+}
+async function fetchOverrideRows() {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/catalog_presets?select=slug,data_json,is_deleted,updated_at`,
+        {
+          headers: supabaseHeaders({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        return await resp.json();
+      }
+    } catch {
+    }
+  }
+  return db.prepare("SELECT slug, data_json, is_deleted, updated_at FROM catalog_presets").all();
+}
+async function listCatalog() {
+  const rows = await fetchOverrideRows();
+  const bySlug = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    bySlug.set(String(row.slug), row);
+  }
+  const builtInSlugs = new Set(TEMPLATE_CATALOG.map((item) => item.slug));
+  const merged = [];
+  for (const base of TEMPLATE_CATALOG) {
+    const override = bySlug.get(base.slug);
+    if (override) {
+      if (override.is_deleted === 1 || override.is_deleted === true) continue;
+      const parsed = parseOffer(override.data_json);
+      merged.push(parsed ? { ...base, ...parsed, slug: base.slug } : base);
+    } else {
+      merged.push(base);
+    }
+  }
+  const customItems = [];
+  for (const row of rows) {
+    if (builtInSlugs.has(String(row.slug))) continue;
+    if (row.is_deleted === 1 || row.is_deleted === true) continue;
+    const parsed = parseOffer(row.data_json);
+    if (parsed) {
+      customItems.push({ offer: parsed, updatedAt: String(row.updated_at || "") });
+    }
+  }
+  customItems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return [...customItems.map((c) => c.offer), ...merged];
+}
+async function getCatalogOfferBySlug(slug) {
+  const all = await listCatalog();
+  return all.find((item) => item.slug === slug);
+}
+function normalizePresetPayload(input) {
+  const rawSlug = String(input.slug || input.name).toLowerCase().trim().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  const slug = rawSlug || `preset-${Date.now()}`;
+  const builtIn = TEMPLATE_CATALOG.find((item) => item.slug === slug);
+  const durationSec = Math.max(
+    5,
+    Math.min(180, Number(input.durationSec ?? builtIn?.durationSec ?? 20))
+  );
+  const fps = Math.max(24, Math.min(60, Number(input.fps ?? builtIn?.fps ?? 60)));
+  const aspectRatio = input.aspectRatio === "4:5" || input.aspectRatio === "16:9" || input.aspectRatio === "9:16" ? input.aspectRatio : builtIn?.aspectRatio ?? "9:16";
+  const aspectLabel = String(
+    input.aspectLabel || builtIn?.aspectLabel || (aspectRatio === "4:5" ? "4:5 Feed" : aspectRatio === "16:9" ? "16:9 Landscape" : "9:16 TikTok")
+  ).trim();
+  const defaultW = aspectRatio === "16:9" ? 1920 : 1080;
+  const defaultH = aspectRatio === "4:5" ? 1350 : aspectRatio === "16:9" ? 1080 : 1920;
+  const width = Number(input.width ?? builtIn?.width ?? defaultW);
+  const height = Number(input.height ?? builtIn?.height ?? defaultH);
+  const price = Math.max(1e3, Math.round(Number(input.price)));
+  const originalPrice = Math.max(price, Math.round(Number(input.originalPrice ?? builtIn?.originalPrice ?? price)));
+  const discountPercent = originalPrice > price ? Math.round((originalPrice - price) / originalPrice * 100) : 0;
+  const pills = Array.isArray(input.pills) ? input.pills.map((p) => String(p).trim()).filter(Boolean) : builtIn?.pills ?? ["60 FPS \xB7 HD", "Tanpa Watermark", "Edit Foto & Musik"];
+  const category = input.category === "romantic" || input.category === "lyric" || input.category === "sticker" || input.category === "recap" ? input.category : builtIn?.category ?? "lyric";
+  return {
+    slug,
+    code: String(input.code || builtIn?.code || "MOD-CUSTOM").trim(),
+    remotionId: String(input.remotionId || builtIn?.remotionId || "TehHijauEdit").trim(),
+    name: String(input.name).trim(),
+    tagline: String(
+      input.tagline || builtIn?.tagline || "Preset motion graphics 60 FPS siap edit & export."
+    ).trim(),
+    category,
+    aspectLabel,
+    aspectRatio,
+    dualAspect: input.dualAspect !== void 0 ? Boolean(input.dualAspect) : builtIn?.dualAspect,
+    width,
+    height,
+    fps,
+    durationSec,
+    totalFrames: Math.round(durationSec * fps),
+    price,
+    originalPrice,
+    discountPercent,
+    soldCount: Math.max(0, Math.round(Number(input.soldCount ?? builtIn?.soldCount ?? 0))),
+    defaultQuota: Math.max(1, Math.min(20, Math.round(Number(input.defaultQuota ?? builtIn?.defaultQuota ?? 3)))),
+    previewVideo: String(
+      input.previewVideo || builtIn?.previewVideo || "/previews/teh-hijau-edit.mp4"
+    ).trim(),
+    posterImage: String(
+      input.posterImage || builtIn?.posterImage || "/previews/teh-hijau-edit.jpg"
+    ).trim(),
+    defaultAudio: String(
+      input.defaultAudio || builtIn?.defaultAudio || "/samples/audio/teh-hijau-20s.mp3"
+    ).trim(),
+    defaultAudioTitle: String(
+      input.defaultAudioTitle || builtIn?.defaultAudioTitle || "Default Studio Track"
+    ).trim(),
+    pills,
+    hasStickerAI: input.hasStickerAI !== void 0 ? Boolean(input.hasStickerAI) : builtIn?.hasStickerAI,
+    comingSoon: input.comingSoon !== void 0 ? Boolean(input.comingSoon) : false,
+    promoEndIso: input.promoEndIso ?? builtIn?.promoEndIso
+  };
+}
+async function upsertCatalogPreset(offer) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    `INSERT INTO catalog_presets (slug, data_json, is_deleted, updated_at)
+     VALUES (?, ?, 0, ?)
+     ON CONFLICT(slug) DO UPDATE SET data_json = excluded.data_json, is_deleted = 0, updated_at = excluded.updated_at`
+  ).run(offer.slug, JSON.stringify(offer), now);
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/catalog_presets?on_conflict=slug`,
+      {
+        method: "POST",
+        headers: supabaseHeaders({
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=representation"
+        }),
+        body: JSON.stringify({
+          slug: offer.slug,
+          data_json: offer,
+          is_deleted: false,
+          updated_at: now
+        }),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menyimpan preset ke Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+  }
+  return offer;
+}
+async function deleteCatalogPreset(slug) {
+  db.prepare("DELETE FROM catalog_presets WHERE slug = ?").run(slug);
+  if (isSupabaseConfigured()) {
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/catalog_presets?slug=eq.${encodeURIComponent(slug)}`,
+      {
+        method: "DELETE",
+        headers: supabaseHeaders(),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+  }
+}
+function buildSafeObjectName(originalName) {
+  const ext = path3.extname(originalName).toLowerCase().replace(/[^a-z0-9.]/g, "") || ".bin";
+  const base = path3.basename(originalName, path3.extname(originalName)).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 32) || "preset-media";
+  return `${Date.now()}-${crypto3.randomBytes(3).toString("hex")}-${base}${ext}`;
+}
+async function createSignedPresetUpload(originalName, _contentType) {
+  if (!isSupabaseConfigured()) {
+    return { mode: "proxy" };
+  }
+  const objectName = buildSafeObjectName(originalName);
+  const resp = await fetch(
+    `${SUPABASE_URL}/storage/v1/object/upload/sign/presets/${encodeURIComponent(objectName)}`,
+    {
+      method: "POST",
+      headers: supabaseHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(8e3)
+    }
+  );
+  if (!resp.ok) {
+    return { mode: "proxy" };
+  }
+  const data = await resp.json();
+  if (!data.url) {
+    return { mode: "proxy" };
+  }
+  const signedUrl = data.url.startsWith("http") ? data.url : `${SUPABASE_URL}/storage/v1${data.url.startsWith("/") ? "" : "/"}${data.url}`;
+  const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/presets/${objectName}`;
+  return { mode: "supabase_signed", signedUrl, publicUrl };
+}
+async function uploadPresetMedia(originalName, contentType, buffer) {
+  const objectName = buildSafeObjectName(originalName);
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/presets/${encodeURIComponent(objectName)}`,
+      {
+        method: "POST",
+        headers: supabaseHeaders({
+          "Content-Type": contentType || "application/octet-stream",
+          "x-upsert": "true"
+        }),
+        body: new Uint8Array(buffer),
+        signal: AbortSignal.timeout(2e4)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Upload ke Supabase Storage gagal (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+    return {
+      url: `${SUPABASE_URL}/storage/v1/object/public/presets/${objectName}`,
+      storage: "supabase"
+    };
+  }
+  fs2.mkdirSync(PRESETS_STORAGE_DIR, { recursive: true });
+  fs2.writeFileSync(path3.join(PRESETS_STORAGE_DIR, objectName), buffer);
+  return {
+    url: `/storage/presets/${objectName}`,
+    storage: "local"
+  };
+}
 
 // server/services/paymentGateway.ts
-import crypto2 from "node:crypto";
+import crypto4 from "node:crypto";
 
 // server/services/qrisDynamic.ts
 import QRCode from "qrcode";
@@ -1184,15 +1505,15 @@ async function createQrisCharge(params) {
 function verifyMidtransSignature(orderId, statusCode, grossAmount, signatureKey) {
   if (!MIDTRANS_SERVER_KEY || !signatureKey) return false;
   const raw = `${orderId}${statusCode}${grossAmount}${MIDTRANS_SERVER_KEY}`;
-  const expected = crypto2.createHash("sha512").update(raw).digest("hex");
+  const expected = crypto4.createHash("sha512").update(raw).digest("hex");
   return expected === signatureKey;
 }
 
 // server/services/renderWorker.ts
 import { execFile, spawn } from "node:child_process";
-import crypto3 from "node:crypto";
-import fs2 from "node:fs";
-import path3 from "node:path";
+import crypto5 from "node:crypto";
+import fs3 from "node:fs";
+import path4 from "node:path";
 
 // server/services/githubActionsWorker.ts
 async function dispatchGithubActionsRender(jobId, buildPropsFn) {
@@ -1273,10 +1594,10 @@ var activeRenderJobId = null;
 var activeProcesses = /* @__PURE__ */ new Map();
 var cancelledJobs = /* @__PURE__ */ new Set();
 function isRemotionAvailable() {
-  return fs2.existsSync(REMOTION_CLI_JS) && fs2.existsSync(path3.join(REMOTION_PROJECT_DIR, "src", "index.ts"));
+  return fs3.existsSync(REMOTION_CLI_JS) && fs3.existsSync(path4.join(REMOTION_PROJECT_DIR, "src", "index.ts"));
 }
 function isBundleReady() {
-  return fs2.existsSync(path3.join(REMOTION_BUNDLE_DIR, "index.html"));
+  return fs3.existsSync(path4.join(REMOTION_BUNDLE_DIR, "index.html"));
 }
 function getActiveRenderJobId() {
   return activeRenderJobId;
@@ -1337,7 +1658,7 @@ async function ensureRemotionBundle(force = false) {
     return bundlePromise;
   }
   bundlePromise = (async () => {
-    fs2.mkdirSync(REMOTION_BUNDLE_DIR, { recursive: true });
+    fs3.mkdirSync(REMOTION_BUNDLE_DIR, { recursive: true });
     await runProcess(
       process.execPath,
       [REMOTION_CLI_JS, "bundle", "src/index.ts", "--out-dir", REMOTION_BUNDLE_DIR],
@@ -1358,19 +1679,19 @@ function resolveMediaUrlForRemotion(val, originOverride = API_LOCAL_ORIGIN) {
 function resolveLocalDiskPath(val) {
   if (!val) return null;
   if (val.startsWith("/storage/")) {
-    const p = path3.join(STORAGE_DIR, val.replace("/storage/", ""));
-    return fs2.existsSync(p) ? p : null;
+    const p = path4.join(STORAGE_DIR, val.replace("/storage/", ""));
+    return fs3.existsSync(p) ? p : null;
   }
   if (val.startsWith("/samples/")) {
-    const p = path3.join(SAMPLES_DIR, val.replace("/samples/", ""));
-    return fs2.existsSync(p) ? p : null;
+    const p = path4.join(SAMPLES_DIR, val.replace("/samples/", ""));
+    return fs3.existsSync(p) ? p : null;
   }
   if (val.startsWith("/previews/")) {
-    const p = path3.join(PREVIEWS_DIR, val.replace("/previews/", ""));
-    return fs2.existsSync(p) ? p : null;
+    const p = path4.join(PREVIEWS_DIR, val.replace("/previews/", ""));
+    return fs3.existsSync(p) ? p : null;
   }
-  const pubFallback = path3.join(ROOT_DIR, "public", val.replace(/^\/+/, ""));
-  return fs2.existsSync(pubFallback) ? pubFallback : null;
+  const pubFallback = path4.join(ROOT_DIR, "public", val.replace(/^\/+/, ""));
+  return fs3.existsSync(pubFallback) ? pubFallback : null;
 }
 function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
   const schema = getSchemaBySlug(slug);
@@ -1443,12 +1764,12 @@ async function renderRemotionStill(params) {
       Math.min(offer.totalFrames - 1, Math.round(params.timeSec * offer.fps))
     );
     const propsObj = buildRemotionProps(params.slug, params.config);
-    const hash = crypto3.createHash("sha1").update(JSON.stringify({ orderId: params.orderId, slug: params.slug, frame, propsObj })).digest("hex").slice(0, 14);
+    const hash = crypto5.createHash("sha1").update(JSON.stringify({ orderId: params.orderId, slug: params.slug, frame, propsObj })).digest("hex").slice(0, 14);
     const outName = `still_${params.slug}_${frame}_${hash}.png`;
-    const outPath = path3.join(STILLS_STORAGE_DIR, outName);
-    if (!fs2.existsSync(outPath)) {
-      const propsFile = path3.join(TMP_STORAGE_DIR, `props_${hash}.json`);
-      fs2.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
+    const outPath = path4.join(STILLS_STORAGE_DIR, outName);
+    if (!fs3.existsSync(outPath)) {
+      const propsFile = path4.join(TMP_STORAGE_DIR, `props_${hash}.json`);
+      fs3.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
       try {
         await runProcess(
           process.execPath,
@@ -1472,7 +1793,7 @@ async function renderRemotionStill(params) {
           REMOTION_PROJECT_DIR
         );
       } finally {
-        fs2.rmSync(propsFile, { force: true });
+        fs3.rmSync(propsFile, { force: true });
       }
     }
     return {
@@ -1568,8 +1889,8 @@ async function applyCustomAudioIfNeeded(videoPath, config, durationSec, jobId) {
     void 0,
     jobId
   );
-  fs2.rmSync(videoPath, { force: true });
-  fs2.renameSync(muxedPath, videoPath);
+  fs3.rmSync(videoPath, { force: true });
+  fs3.renameSync(muxedPath, videoPath);
   return videoPath;
 }
 async function executeRemotionJob(jobRow) {
@@ -1585,14 +1906,14 @@ async function executeRemotionJob(jobRow) {
   await ensureRemotionBundle();
   if (cancelledJobs.has(jobId)) throw new Error("CANCELLED");
   const propsObj = buildRemotionProps(slug, config);
-  const propsFile = path3.join(TMP_STORAGE_DIR, `render_props_${jobId}.json`);
-  fs2.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
+  const propsFile = path4.join(TMP_STORAGE_DIR, `render_props_${jobId}.json`);
+  fs3.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
   const scale = testClip || renderPresetId === "draft540" ? "0.5" : renderPresetId === "2k60" ? "1.3333" : "1";
   const crf = renderPresetId === "draft540" || testClip ? "23" : "18";
   const maxFrame = testClip ? Math.min(offer.totalFrames - 1, 299) : offer.totalFrames - 1;
   const targetTotalFrames = maxFrame + 1;
   const outName = `${jobId}.mp4`;
-  const finalOutPath = path3.join(RENDERS_STORAGE_DIR, outName);
+  const finalOutPath = path4.join(RENDERS_STORAGE_DIR, outName);
   const startedAt = Date.now();
   const CHUNK_SIZE = 650;
   const chunkFiles = [];
@@ -1602,7 +1923,7 @@ async function executeRemotionJob(jobRow) {
       if (cancelledJobs.has(jobId)) throw new Error("CANCELLED");
       const startF = c * CHUNK_SIZE;
       const endF = totalChunks === 1 ? maxFrame : Math.min(maxFrame, startF + CHUNK_SIZE - 1);
-      const chunkOut = totalChunks === 1 ? finalOutPath : path3.join(TMP_STORAGE_DIR, `${jobId}_chunk_${c}.mp4`);
+      const chunkOut = totalChunks === 1 ? finalOutPath : path4.join(TMP_STORAGE_DIR, `${jobId}_chunk_${c}.mp4`);
       chunkFiles.push(chunkOut);
       const args = [
         REMOTION_CLI_JS,
@@ -1658,8 +1979,8 @@ async function executeRemotionJob(jobRow) {
         stage: "Menggabungkan segmen video lossless (FFmpeg)",
         etaSec: 4
       });
-      const listPath = path3.join(TMP_STORAGE_DIR, `${jobId}_concat.txt`);
-      fs2.writeFileSync(
+      const listPath = path4.join(TMP_STORAGE_DIR, `${jobId}_concat.txt`);
+      fs3.writeFileSync(
         listPath,
         chunkFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n"),
         "utf8"
@@ -1687,8 +2008,8 @@ async function executeRemotionJob(jobRow) {
         void 0,
         jobId
       );
-      fs2.rmSync(listPath, { force: true });
-      chunkFiles.forEach((f) => fs2.rmSync(f, { force: true }));
+      fs3.rmSync(listPath, { force: true });
+      chunkFiles.forEach((f) => fs3.rmSync(f, { force: true }));
     }
     updateJobProgress(jobId, {
       progress: 97,
@@ -1699,9 +2020,9 @@ async function executeRemotionJob(jobRow) {
     await applyCustomAudioIfNeeded(finalOutPath, config, dur, jobId);
     return outName;
   } finally {
-    fs2.rmSync(propsFile, { force: true });
+    fs3.rmSync(propsFile, { force: true });
     if (chunkFiles.length > 1) {
-      chunkFiles.forEach((f) => fs2.rmSync(f, { force: true }));
+      chunkFiles.forEach((f) => fs3.rmSync(f, { force: true }));
     }
   }
 }
@@ -1735,7 +2056,7 @@ async function executeFfmpegSlideshowJob(jobRow) {
   const totalSec = testClip ? 5 : Math.min(20, offer.durationSec);
   const perSlide = Math.max(1.2, Number((totalSec / diskImages.length).toFixed(2)));
   const outName = `${jobId}.mp4`;
-  const finalOutPath = path3.join(RENDERS_STORAGE_DIR, outName);
+  const finalOutPath = path4.join(RENDERS_STORAGE_DIR, outName);
   updateJobProgress(jobId, {
     progress: 25,
     stage: "Menyusun komposisi foto & filter FFmpeg",
@@ -1804,7 +2125,7 @@ async function processQueue() {
       const engine = String(jobRow.engine);
       const outputFile = engine === "remotion" ? await executeRemotionJob(jobRow) : await executeFfmpegSlideshowJob(jobRow);
       if (cancelledJobs.has(jobId)) {
-        fs2.rmSync(path3.join(RENDERS_STORAGE_DIR, outputFile), { force: true });
+        fs3.rmSync(path4.join(RENDERS_STORAGE_DIR, outputFile), { force: true });
         cancelledJobs.delete(jobId);
         continue;
       }
@@ -1934,6 +2255,7 @@ adminRouter.get("/overview", async (_req, res) => {
       renderEngine: RENDER_ENGINE,
       telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
       googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+      supabaseConfigured: isSupabaseConfigured(),
       activeRenderJobId: getActiveRenderJobId()
     },
     transactions: txRows.map((row) => ({
@@ -1986,9 +2308,85 @@ adminRouter.post("/remotion/prebuild-bundle", async (req, res) => {
     });
   }
 });
+var uploadPresetMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 }
+});
+adminRouter.get("/presets", async (_req, res) => {
+  try {
+    const presets = await listCatalog();
+    res.json({
+      presets,
+      storageMode: isSupabaseConfigured() ? "supabase" : "local"
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat daftar preset."
+    });
+  }
+});
+adminRouter.post("/presets", async (req, res) => {
+  try {
+    const name = String(req.body?.name ?? "").trim();
+    const price = Number(req.body?.price ?? 0);
+    if (!name || !Number.isFinite(price) || price < 1e3) {
+      res.status(400).json({ error: "Nama preset dan harga minimal Rp 1.000 wajib diisi." });
+      return;
+    }
+    const normalized = normalizePresetPayload({ ...req.body, name, price });
+    const saved = await upsertCatalogPreset(normalized);
+    const presets = await listCatalog();
+    res.json({ preset: saved, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menyimpan preset."
+    });
+  }
+});
+adminRouter.delete("/presets/:slug", async (req, res) => {
+  try {
+    await deleteCatalogPreset(String(req.params.slug));
+    const presets = await listCatalog();
+    res.json({ ok: true, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menghapus/mereset preset."
+    });
+  }
+});
+adminRouter.post("/presets/signed-upload", async (req, res) => {
+  try {
+    const fileName = String(req.body?.fileName ?? "preset.mp4");
+    const contentType = String(req.body?.contentType ?? "application/octet-stream");
+    const result = await createSignedPresetUpload(fileName, contentType);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal membuat signed upload URL."
+    });
+  }
+});
+adminRouter.post("/presets/upload", uploadPresetMemory.single("file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: "File media wajib diunggah." });
+      return;
+    }
+    const uploaded = await uploadPresetMedia(
+      req.file.originalname,
+      req.file.mimetype,
+      req.file.buffer
+    );
+    res.json(uploaded);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal mengunggah media preset."
+    });
+  }
+});
 
 // server/routes/auth.ts
-import crypto4 from "node:crypto";
+import crypto6 from "node:crypto";
 import { Router as Router2 } from "express";
 var authRouter = Router2();
 var COOKIE_OPTIONS = {
@@ -2053,8 +2451,8 @@ authRouter.post("/google", async (req, res) => {
       `UPDATE users SET name = ?, avatar_url = ?, role = ?, avatar_initials = ? WHERE id = ?`
     ).run(displayName, avatarUrl, nextRole, makeInitials(displayName), userId);
   } else {
-    userId = `usr_${crypto4.randomBytes(6).toString("hex")}`;
-    const randomPw = crypto4.randomBytes(32).toString("hex");
+    userId = `usr_${crypto6.randomBytes(6).toString("hex")}`;
+    const randomPw = crypto6.randomBytes(32).toString("hex");
     const now = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare(
       `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
@@ -2070,10 +2468,11 @@ authRouter.post("/google", async (req, res) => {
       now
     );
   }
-  const token = createSessionForUser(userId);
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 authRouter.post("/register", (req, res) => {
   const name = String(req.body?.name ?? "").trim();
@@ -2087,22 +2486,27 @@ authRouter.post("/register", (req, res) => {
     res.status(400).json({ error: "Password minimal 6 karakter." });
     return;
   }
+  if (ADMIN_EMAILS.has(email)) {
+    res.status(403).json({ error: "Email admin hanya dapat masuk melalui Google Login resmi." });
+    return;
+  }
   const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
   if (existing) {
     res.status(409).json({ error: "Email sudah terdaftar. Silakan masuk." });
     return;
   }
-  const id = `usr_${crypto4.randomBytes(6).toString("hex")}`;
+  const id = `usr_${crypto6.randomBytes(6).toString("hex")}`;
   const initials = makeInitials(name);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
      VALUES (?, ?, ?, ?, 'user', ?, ?)`
   ).run(id, name, email, hashPassword(password), initials, now);
-  const token = createSessionForUser(id);
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 authRouter.post("/login", (req, res) => {
   const email = String(req.body?.email ?? "").trim().toLowerCase();
@@ -2116,9 +2520,13 @@ authRouter.post("/login", (req, res) => {
     res.status(401).json({ error: "Email atau password salah." });
     return;
   }
-  const token = createSessionForUser(String(userRow.id));
+  const user = mapUserRow(userRow);
+  if (ADMIN_EMAILS.has(email)) {
+    user.role = "admin";
+  }
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 authRouter.post("/demo", (req, res) => {
   if (!ALLOW_DEMO_LOGIN) {
@@ -2132,9 +2540,10 @@ authRouter.post("/demo", (req, res) => {
     res.status(404).json({ error: "Akun demo tidak ditemukan." });
     return;
   }
-  const token = createSessionForUser(String(userRow.id));
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 authRouter.post("/logout", (req, res) => {
   if (req.sessionToken) {
@@ -2145,26 +2554,26 @@ authRouter.post("/logout", (req, res) => {
 });
 
 // server/routes/cloud.ts
-import crypto5 from "node:crypto";
-import fs3 from "node:fs";
-import path4 from "node:path";
+import crypto7 from "node:crypto";
+import fs4 from "node:fs";
+import path5 from "node:path";
 import { Router as Router3 } from "express";
-import multer from "multer";
+import multer2 from "multer";
 var cloudRouter = Router3();
-var uploadMedia = multer({
-  storage: multer.diskStorage({
+var uploadMedia = multer2({
+  storage: multer2.diskStorage({
     destination: (req, _file, cb) => {
       const orderId = String(req.body?.orderId || req.query?.orderId || "misc").replace(
         /[^a-zA-Z0-9_-]/g,
         ""
       );
-      const dir = path4.join(ORDERS_STORAGE_DIR, orderId, "media");
-      fs3.mkdirSync(dir, { recursive: true });
+      const dir = path5.join(ORDERS_STORAGE_DIR, orderId, "media");
+      fs4.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
     filename: (req, file, cb) => {
       const slotKey = String(req.body?.slotKey || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
-      const ext = path4.extname(file.originalname) || ".jpg";
+      const ext = path5.extname(file.originalname) || ".jpg";
       cb(null, `${slotKey}_${Date.now()}${ext}`);
     }
   }),
@@ -2237,11 +2646,11 @@ cloudRouter.post("/save-sticker-mask", requireAuth, (req, res) => {
     return;
   }
   const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
-  const dir = path4.join(ORDERS_STORAGE_DIR, safeOrderId, "stickers");
-  fs3.mkdirSync(dir, { recursive: true });
+  const dir = path5.join(ORDERS_STORAGE_DIR, safeOrderId, "stickers");
+  fs4.mkdirSync(dir, { recursive: true });
   const filename = `${slotKey}_${Date.now()}.png`;
   const b64 = dataUrl.replace(/^data:image\/png;base64,/, "");
-  fs3.writeFileSync(path4.join(dir, filename), Buffer.from(b64, "base64"));
+  fs4.writeFileSync(path5.join(dir, filename), Buffer.from(b64, "base64"));
   res.json({ url: `/storage/orders/${safeOrderId}/stickers/${filename}`, slotKey });
 });
 cloudRouter.post("/upload-audio", requireAuth, uploadMedia.single("file"), (req, res) => {
@@ -2280,7 +2689,7 @@ cloudRouter.post("/preview-still", requireAuth, async (req, res) => {
     });
   }
 });
-cloudRouter.post("/render", requireAuth, (req, res) => {
+cloudRouter.post("/render", requireAuth, async (req, res) => {
   const orderId = String(req.body?.orderId ?? "");
   const slug = String(req.body?.slug ?? "");
   const testClip = Boolean(req.body?.testClip);
@@ -2294,9 +2703,9 @@ cloudRouter.post("/render", requireAuth, (req, res) => {
     res.status(402).json({ error: "Kuota render habis. Silakan top-up +5 kuota." });
     return;
   }
-  const offer = getOfferBySlug(slug);
+  const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
   const schema = getSchemaBySlug(slug);
-  if (!offer || !schema) {
+  if (!offer) {
     res.status(400).json({ error: "Preset tidak valid." });
     return;
   }
@@ -2306,12 +2715,12 @@ cloudRouter.post("/render", requireAuth, (req, res) => {
     (/* @__PURE__ */ new Date()).toISOString(),
     orderId
   );
-  const chosenPreset = schema.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema.renderPresets[0];
+  const chosenPreset = schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema?.renderPresets[0];
   const engine = REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? "remotion" : "ffmpeg";
   const totalFrames = testClip ? Math.min(offer.totalFrames, 300) : offer.totalFrames;
   const resolutionLabel = testClip ? "Tes Cepat 5 Detik (540p)" : chosenPreset?.resolution ?? `${offer.width} \xD7 ${offer.height}`;
   const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
-  const jobId = `job_${Date.now()}_${crypto5.randomBytes(3).toString("hex")}`;
+  const jobId = `job_${Date.now()}_${crypto7.randomBytes(3).toString("hex")}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     `INSERT INTO render_jobs (
@@ -2373,8 +2782,8 @@ cloudRouter.get("/jobs/:jobId/download", requireAuth, (req, res) => {
     res.status(403).json({ error: "Tidak memiliki akses ke file ini." });
     return;
   }
-  const filePath = path4.join(RENDERS_STORAGE_DIR, String(jobRow.output_file));
-  if (!fs3.existsSync(filePath)) {
+  const filePath = path5.join(RENDERS_STORAGE_DIR, String(jobRow.output_file));
+  if (!fs4.existsSync(filePath)) {
     res.status(404).json({ error: "File MP4 tidak ditemukan di server." });
     return;
   }
@@ -2435,7 +2844,7 @@ cloudRouter.post("/webhook/render-complete", (req, res) => {
 });
 
 // server/routes/payments.ts
-import crypto6 from "node:crypto";
+import crypto8 from "node:crypto";
 import { Router as Router4 } from "express";
 
 // server/services/notifier.ts
@@ -2555,7 +2964,7 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
       const slugs = Array.isArray(req.body?.slugs) ? req.body.slugs : [];
       const uniqueSlugs = Array.from(new Set(slugs)).filter(Boolean);
       for (const slug of uniqueSlugs) {
-        const offer = getOfferBySlug(slug);
+        const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
         if (offer && !offer.comingSoon) {
           items.push({ slug: offer.slug, name: offer.name, price: offer.price });
           subtotal += offer.price;
@@ -2571,7 +2980,7 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
     }
     const uniqueCode = 100 + Math.floor(Math.random() * 800);
     const totalPaid = Math.max(0, subtotal - discount) + uniqueCode;
-    const txId = `tx_${crypto6.randomBytes(6).toString("hex")}`;
+    const txId = `tx_${crypto8.randomBytes(6).toString("hex")}`;
     const txCode = `NS-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const charge = await createQrisCharge({
@@ -2716,8 +3125,22 @@ systemRouter.get("/health", async (_req, res) => {
     renderEngine: RENDER_ENGINE,
     telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
     googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+    supabaseConfigured: isSupabaseConfigured(),
     activeRenderJobId: getActiveRenderJobId()
   });
+});
+systemRouter.get("/catalog", async (_req, res) => {
+  try {
+    const presets = await listCatalog();
+    res.json({
+      presets,
+      storageMode: isSupabaseConfigured() ? "supabase" : "local"
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat katalog preset."
+    });
+  }
 });
 
 // server/app.ts
@@ -2741,13 +3164,13 @@ app.use("/api/auth", authRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/cloud", cloudRouter);
 app.use("/api/admin", adminRouter);
-if (!IS_SERVERLESS && fs4.existsSync(path5.join(DIST_DIR, "index.html"))) {
+if (!IS_SERVERLESS && fs5.existsSync(path6.join(DIST_DIR, "index.html"))) {
   app.use(express.static(DIST_DIR));
   app.get("*", (req, res, next) => {
     if (req.path.startsWith("/api/") || req.path.startsWith("/storage/")) {
       return next();
     }
-    res.sendFile(path5.join(DIST_DIR, "index.html"));
+    res.sendFile(path6.join(DIST_DIR, "index.html"));
   });
 }
 var app_default = app;

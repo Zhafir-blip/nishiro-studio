@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { ArrowRight, QrCode, ShoppingBag, Tag, Trash2 } from 'lucide-react';
 import { BRAND_CONFIG, formatRupiah } from '../config/brand';
 import { getOfferBySlug } from '../data/catalog';
-import type { DemoUser } from '../types/preset';
+import type { DemoUser, TemplateOffer } from '../types/preset';
 
 interface CartViewProps {
+  catalog?: TemplateOffer[];
   cart: string[];
   user: DemoUser | null;
   onNavigate: (hash: string) => void;
@@ -14,6 +15,7 @@ interface CartViewProps {
 }
 
 export const CartView: React.FC<CartViewProps> = ({
+  catalog,
   cart,
   user,
   onNavigate,
@@ -26,7 +28,7 @@ export const CartView: React.FC<CartViewProps> = ({
   const [promoError, setPromoError] = useState('');
 
   const items = cart
-    .map((slug) => getOfferBySlug(slug))
+    .map((slug) => catalog?.find((o) => o.slug === slug) ?? getOfferBySlug(slug))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const subtotal = items.reduce((acc, item) => acc + item.price, 0);

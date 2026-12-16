@@ -10,6 +10,7 @@ import type { EditorConfigState } from '../../src/types/preset';
 import { ORDERS_STORAGE_DIR, RENDER_WEBHOOK_SECRET, RENDERS_STORAGE_DIR } from '../config';
 import { db, mapOwnedOrderRow, mapRenderJobRow } from '../db';
 import { requireAuth } from '../middleware/auth';
+import { getCatalogOfferBySlug } from '../services/catalogStore';
 import {
   cancelRenderJob,
   enqueueRenderJob,
@@ -174,7 +175,7 @@ cloudRouter.post('/preview-still', requireAuth, async (req, res) => {
   }
 });
 
-cloudRouter.post('/render', requireAuth, (req, res) => {
+cloudRouter.post('/render', requireAuth, async (req, res) => {
   const orderId = String(req.body?.orderId ?? '');
   const slug = String(req.body?.slug ?? '');
   const testClip = Boolean(req.body?.testClip);
@@ -191,9 +192,9 @@ cloudRouter.post('/render', requireAuth, (req, res) => {
     return;
   }
 
-  const offer = getOfferBySlug(slug);
+  const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
   const schema = getSchemaBySlug(slug);
-  if (!offer || !schema) {
+  if (!offer) {
     res.status(400).json({ error: 'Preset tidak valid.' });
     return;
   }
@@ -206,8 +207,8 @@ cloudRouter.post('/render', requireAuth, (req, res) => {
   );
 
   const chosenPreset =
-    schema.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ??
-    schema.renderPresets[0];
+    schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ??
+    schema?.renderPresets[0];
 
   const engine =
     REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? 'remotion' : 'ffmpeg';

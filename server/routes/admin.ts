@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import {
   GOOGLE_CLIENT_ID,
   PAYMENT_PROVIDER,
@@ -9,6 +10,15 @@ import {
 } from '../config';
 import { db, mapOwnedOrderRow, mapRenderJobRow, mapTransactionRow, settleTransactionAndUnlock } from '../db';
 import { requireAdmin } from '../middleware/auth';
+import {
+  createSignedPresetUpload,
+  deleteCatalogPreset,
+  isSupabaseConfigured,
+  listCatalog,
+  normalizePresetPayload,
+  uploadPresetMedia,
+  upsertCatalogPreset,
+} from '../services/catalogStore';
 import { getConfiguredQrisMeta } from '../services/paymentGateway';
 import {
   checkFfmpegAvailable,
@@ -91,6 +101,7 @@ adminRouter.get('/overview', async (_req, res) => {
       renderEngine: RENDER_ENGINE,
       telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
       googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+      supabaseConfigured: isSupabaseConfigured(),
       activeRenderJobId: getActiveRenderJobId(),
     },
     transactions: txRows.map((row) => ({
@@ -145,6 +156,88 @@ adminRouter.post('/remotion/prebuild-bundle', async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal build Remotion bundle.',
+    });
+  }
+});
+
+const uploadPresetMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+adminRouter.get('/presets', async (_req, res) => {
+  try {
+    const presets = await listCatalog();
+    res.json({
+      presets,
+      storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat daftar preset.',
+    });
+  }
+});
+
+adminRouter.post('/presets', async (req, res) => {
+  try {
+    const name = String(req.body?.name ?? '').trim();
+    const price = Number(req.body?.price ?? 0);
+    if (!name || !Number.isFinite(price) || price < 1000) {
+      res.status(400).json({ error: 'Nama preset dan harga minimal Rp 1.000 wajib diisi.' });
+      return;
+    }
+    const normalized = normalizePresetPayload({ ...req.body, name, price });
+    const saved = await upsertCatalogPreset(normalized);
+    const presets = await listCatalog();
+    res.json({ preset: saved, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menyimpan preset.',
+    });
+  }
+});
+
+adminRouter.delete('/presets/:slug', async (req, res) => {
+  try {
+    await deleteCatalogPreset(String(req.params.slug));
+    const presets = await listCatalog();
+    res.json({ ok: true, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menghapus/mereset preset.',
+    });
+  }
+});
+
+adminRouter.post('/presets/signed-upload', async (req, res) => {
+  try {
+    const fileName = String(req.body?.fileName ?? 'preset.mp4');
+    const contentType = String(req.body?.contentType ?? 'application/octet-stream');
+    const result = await createSignedPresetUpload(fileName, contentType);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal membuat signed upload URL.',
+    });
+  }
+});
+
+adminRouter.post('/presets/upload', uploadPresetMemory.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'File media wajib diunggah.' });
+      return;
+    }
+    const uploaded = await uploadPresetMedia(
+      req.file.originalname,
+      req.file.mimetype,
+      req.file.buffer
+    );
+    res.json(uploaded);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal mengunggah media preset.',
     });
   }
 });

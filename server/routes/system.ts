@@ -7,6 +7,7 @@ import {
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID,
 } from '../config';
+import { isSupabaseConfigured, listCatalog } from '../services/catalogStore';
 import { getConfiguredQrisMeta } from '../services/paymentGateway';
 import {
   checkFfmpegAvailable,
@@ -33,6 +34,21 @@ systemRouter.get('/health', async (_req, res) => {
     renderEngine: RENDER_ENGINE,
     telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
     googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+    supabaseConfigured: isSupabaseConfigured(),
     activeRenderJobId: getActiveRenderJobId(),
   });
+});
+
+systemRouter.get('/catalog', async (_req, res) => {
+  try {
+    const presets = await listCatalog();
+    res.json({
+      presets,
+      storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat katalog preset.',
+    });
+  }
 });

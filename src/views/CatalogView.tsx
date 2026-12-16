@@ -17,6 +17,7 @@ import { TEMPLATE_CATALOG } from '../data/catalog';
 import type { OwnedOrder, TemplateOffer } from '../types/preset';
 
 interface CatalogViewProps {
+  catalog?: TemplateOffer[];
   cart: string[];
   ownedOrders: OwnedOrder[];
   soldCounts?: Record<string, number>;
@@ -234,6 +235,7 @@ const CatalogCard: React.FC<{
 };
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
+  catalog,
   cart,
   ownedOrders,
   soldCounts,
@@ -242,9 +244,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
+  const activeCatalog = catalog && catalog.length > 0 ? catalog : TEMPLATE_CATALOG;
 
   const filtered = useMemo(() => {
-    return TEMPLATE_CATALOG.filter((item) => {
+    return activeCatalog.filter((item) => {
       if (filter === '9:16' && item.aspectRatio !== '9:16') return false;
       if (filter === '4:5' && item.aspectRatio !== '4:5') return false;
       if (filter === 'dual' && !item.dualAspect) return false;
@@ -257,7 +260,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       }
       return true;
     });
-  }, [filter, query]);
+  }, [activeCatalog, filter, query]);
 
   const filterTabs: { key: FilterKey; label: string }[] = [
     { key: 'all', label: 'Semua Preset' },

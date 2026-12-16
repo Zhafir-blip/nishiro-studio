@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { BRAND_CONFIG, formatRupiah } from '../config/brand';
 import { getOfferBySlug } from '../data/catalog';
-import { getSchemaBySlug } from '../data/schemas';
+import { getSchemaOrFallback } from '../data/schemas';
 import { api } from '../services/api';
 import { createDefaultConfigForSlug } from '../services/studioStore';
 import { LivePreviewStage } from '../components/editor/LivePreviewStage';
@@ -41,9 +41,11 @@ import type {
   EditorTabId,
   OwnedOrder,
   RenderJobRecord,
+  TemplateOffer,
 } from '../types/preset';
 
 interface StudioEditorViewProps {
+  catalog?: TemplateOffer[];
   slug: string;
   order?: OwnedOrder;
   onNavigate: (hash: string) => void;
@@ -68,6 +70,7 @@ function formatTimecode(sec: number): string {
 }
 
 export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
+  catalog,
   slug,
   order,
   onNavigate,
@@ -77,13 +80,13 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
   onRefreshOrders,
   onShowToast,
 }) => {
-  const offer = getOfferBySlug(slug);
-  const schema = getSchemaBySlug(slug);
+  const offer = catalog?.find((o) => o.slug === slug) ?? getOfferBySlug(slug);
+  const schema = offer ? getSchemaOrFallback(offer) : undefined;
   const isUnlocked = Boolean(order);
   const supportsRemotionStill = isUnlocked && REMOTION_SUPPORTED_SLUGS.has(slug);
 
   const [config, setConfig] = useState<EditorConfigState>(() =>
-    order ? order.config : createDefaultConfigForSlug(slug)
+    order ? order.config : schema ? { ...schema.defaults } : createDefaultConfigForSlug(slug)
   );
   const [activeTab, setActiveTab] = useState<EditorTabId>('media');
   const [monitorMode, setMonitorMode] = useState<'video' | 'live' | 'still'>(

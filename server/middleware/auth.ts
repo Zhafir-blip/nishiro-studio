@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { DemoUser } from '../../src/types/preset';
-import { db, mapUserRow } from '../db';
+import { db, makeInitials, mapUserRow } from '../db';
+import { verifySessionCookie } from '../services/sessionToken';
 
 export const SESSION_COOKIE_NAME = 'fd_session';
 
@@ -20,6 +21,30 @@ export function attachUser(req: Request, _res: Response, next: NextFunction): vo
   const token = typeof cookieToken === 'string' && cookieToken ? cookieToken : bearerToken;
 
   if (!token) {
+    return next();
+  }
+
+  const signedUser = verifySessionCookie(token);
+  if (signedUser) {
+    // Ensure user row exists on cold serverless SQLite containers for foreign keys
+    try {
+      db.prepare(
+        `INSERT OR IGNORE INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
+         VALUES (?, ?, ?, 'signed-session-placeholder', ?, ?, ?, ?)`
+      ).run(
+        signedUser.id,
+        signedUser.name,
+        signedUser.email,
+        signedUser.role,
+        signedUser.avatarInitials || makeInitials(signedUser.name),
+        signedUser.avatarUrl ?? null,
+        new Date().toISOString()
+      );
+    } catch {
+      // ignore if concurrent request already created row
+    }
+    req.user = signedUser;
+    req.sessionToken = token;
     return next();
   }
 

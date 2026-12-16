@@ -184,6 +184,7 @@ export interface BackendHealth {
   renderEngine?: 'local' | 'github_actions';
   telegramConfigured?: boolean;
   googleAuthConfigured?: boolean;
+  supabaseConfigured?: boolean;
   activeRenderJobId: string | null;
 }
 

@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { ADMIN_EMAILS, ALLOW_DEMO_LOGIN, GOOGLE_CLIENT_ID } from '../config';
 import {
-  createSessionForUser,
   db,
   hashPassword,
   makeInitials,
@@ -10,6 +9,7 @@ import {
   verifyPassword,
 } from '../db';
 import { SESSION_COOKIE_NAME } from '../middleware/auth';
+import { signSessionCookie } from '../services/sessionToken';
 
 export const authRouter = Router();
 
@@ -125,10 +125,11 @@ authRouter.post('/google', async (req, res) => {
     );
   }
 
-  const token = createSessionForUser(userId);
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId)!;
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 
 authRouter.post('/register', (req, res) => {
@@ -142,6 +143,10 @@ authRouter.post('/register', (req, res) => {
   }
   if (password.length < 6) {
     res.status(400).json({ error: 'Password minimal 6 karakter.' });
+    return;
+  }
+  if (ADMIN_EMAILS.has(email)) {
+    res.status(403).json({ error: 'Email admin hanya dapat masuk melalui Google Login resmi.' });
     return;
   }
 
@@ -160,11 +165,12 @@ authRouter.post('/register', (req, res) => {
      VALUES (?, ?, ?, ?, 'user', ?, ?)`
   ).run(id, name, email, hashPassword(password), initials, now);
 
-  const token = createSessionForUser(id);
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id)!;
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
 
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 
 authRouter.post('/login', (req, res) => {
@@ -182,9 +188,13 @@ authRouter.post('/login', (req, res) => {
     return;
   }
 
-  const token = createSessionForUser(String(userRow.id));
+  const user = mapUserRow(userRow);
+  if (ADMIN_EMAILS.has(email)) {
+    user.role = 'admin';
+  }
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 
 authRouter.post('/demo', (req, res) => {
@@ -201,9 +211,10 @@ authRouter.post('/demo', (req, res) => {
     return;
   }
 
-  const token = createSessionForUser(String(userRow.id));
+  const user = mapUserRow(userRow);
+  const token = signSessionCookie(user);
   res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user: mapUserRow(userRow) });
+  res.json({ user });
 });
 
 authRouter.post('/logout', (req, res) => {

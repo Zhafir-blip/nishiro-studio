@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { HARDWARE_SPRING } from './components/ui/MotionPrimitives';
 import { BRAND_CONFIG } from './config/brand';
-import { getOfferBySlug } from './data/catalog';
+import { getOfferBySlug, TEMPLATE_CATALOG } from './data/catalog';
 import { api } from './services/api';
 import { Navbar } from './components/ui/Navbar';
 import { Footer } from './components/ui/Footer';
@@ -21,6 +21,7 @@ import type {
   BackendHealth,
   DemoUser,
   OwnedOrder,
+  TemplateOffer,
   TransactionRecord,
 } from './types/preset';
 
@@ -54,6 +55,7 @@ export function App() {
   const [ownedOrders, setOwnedOrders] = useState<OwnedOrder[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
+  const [catalog, setCatalog] = useState<TemplateOffer[]>(TEMPLATE_CATALOG);
   const [health, setHealth] = useState<BackendHealth | null>(null);
 
   const [authOpen, setAuthOpen] = useState(false);
@@ -86,9 +88,16 @@ export function App() {
 
   const refreshStatsAndHealth = useCallback(async () => {
     try {
-      const [h, st] = await Promise.all([api.health(), api.payments.stats()]);
+      const [h, st, cat] = await Promise.all([
+        api.health(),
+        api.payments.stats(),
+        api.catalog.list().catch(() => null),
+      ]);
       setHealth(h);
       setSoldCounts(st.soldCounts);
+      if (cat?.presets?.length) {
+        setCatalog(cat.presets);
+      }
     } catch {
       setHealth(null);
     }
@@ -129,8 +138,11 @@ export function App() {
     }
   };
 
+  const findOffer = (slug: string) =>
+    catalog.find((o) => o.slug === slug) ?? getOfferBySlug(slug);
+
   const handleAddToCart = (slug: string) => {
-    const offer = getOfferBySlug(slug);
+    const offer = findOffer(slug);
     if (!offer || offer.comingSoon) return;
     if (ownedOrders.some((o) => o.slug === slug)) {
       showToast(`${offer.name} sudah ada di Template Saya`);
@@ -150,7 +162,7 @@ export function App() {
       return;
     }
     const items = slugs
-      .map((s) => getOfferBySlug(s))
+      .map((s) => findOffer(s))
       .filter((o): o is NonNullable<typeof o> => Boolean(o));
     if (items.length === 0) return;
 
@@ -203,6 +215,7 @@ export function App() {
             void refreshStatsAndHealth();
             if (user) void refreshUserOrders();
           }}
+          onCatalogUpdated={(nextCatalog) => setCatalog(nextCatalog)}
         />
       );
     }
@@ -210,6 +223,7 @@ export function App() {
     if (hash.startsWith('#katalog')) {
       return (
         <CatalogView
+          catalog={catalog}
           cart={cart}
           ownedOrders={ownedOrders}
           soldCounts={soldCounts}
@@ -222,6 +236,7 @@ export function App() {
     if (hash.startsWith('#keranjang')) {
       return (
         <CartView
+          catalog={catalog}
           cart={cart}
           user={user}
           onNavigate={navigate}
@@ -235,6 +250,7 @@ export function App() {
     if (hash.startsWith('#template-saya')) {
       return (
         <LibraryView
+          catalog={catalog}
           user={user}
           ownedOrders={ownedOrders}
           onNavigate={navigate}
@@ -254,6 +270,7 @@ export function App() {
       const owned = ownedOrders.find((o) => o.orderId === orderId && o.slug === slug);
       return (
         <StudioEditorView
+          catalog={catalog}
           slug={slug}
           order={owned}
           onNavigate={navigate}
@@ -272,6 +289,7 @@ export function App() {
       const owned = ownedOrders.find((o) => o.slug === slug);
       return (
         <StudioEditorView
+          catalog={catalog}
           slug={slug}
           order={owned}
           onNavigate={navigate}
@@ -288,6 +306,7 @@ export function App() {
     if (detailMatch) {
       return (
         <PresetDetailView
+          catalog={catalog}
           slug={detailMatch[1]}
           cart={cart}
           ownedOrders={ownedOrders}
@@ -298,7 +317,7 @@ export function App() {
       );
     }
 
-    return <LandingView onNavigate={navigate} />;
+    return <LandingView catalog={catalog} onNavigate={navigate} />;
   };
 
   return (

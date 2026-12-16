@@ -80,3 +80,16 @@ create index if not exists idx_render_jobs_order on public.render_jobs(order_id)
 insert into storage.buckets (id, name, public)
 values ('renders', 'renders', true)
 on conflict (id) do nothing;
+
+-- Katalog preset kustom & override yang dikelola dari Admin Dashboard
+create table if not exists public.catalog_presets (
+  slug text primary key,
+  data_json jsonb not null,
+  is_deleted boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+-- Public Storage bucket untuk video preview & thumbnail preset dari Admin
+insert into storage.buckets (id, name, public)
+values ('presets', 'presets', true)
+on conflict (id) do nothing;

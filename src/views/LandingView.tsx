@@ -16,8 +16,10 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
 import { TEMPLATE_CATALOG } from '../data/catalog';
+import type { TemplateOffer } from '../types/preset';
 
 interface LandingViewProps {
+  catalog?: TemplateOffer[];
   onNavigate: (hash: string) => void;
 }
 
@@ -77,7 +79,21 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const LandingView: React.FC<LandingViewProps> = ({ onNavigate }) => {
+export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate }) => {
+  const activeCatalog = catalog && catalog.length > 0 ? catalog : TEMPLATE_CATALOG;
+  const firstOffer =
+    activeCatalog.find((o) => o.slug === 'teh-hijau-edit') ?? activeCatalog[0];
+
+  const channels = DECK_CHANNELS.map((ch) => ({
+    ...ch,
+    slug: firstOffer?.slug ?? ch.slug,
+    video: firstOffer?.previewVideo ?? ch.video,
+    poster: firstOffer?.posterImage ?? ch.poster,
+    duration: firstOffer?.durationSec ?? ch.duration,
+    totalFrames: firstOffer?.totalFrames ?? ch.totalFrames,
+    startSec: Math.min(ch.startSec, Math.max(0, (firstOffer?.durationSec ?? ch.duration) - 2)),
+  }));
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [channelIdx, setChannelIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -85,7 +101,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigate }) => {
   const [currentTime, setCurrentTime] = useState(0);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const channel = DECK_CHANNELS[channelIdx];
+  const channel = channels[channelIdx];
   const currentFrame = Math.min(
     channel.totalFrames,
     Math.round((currentTime / channel.duration) * channel.totalFrames)
@@ -118,7 +134,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigate }) => {
     }
   };
 
-  const featuredOffers = TEMPLATE_CATALOG.slice(0, 3);
+  const featuredOffers = activeCatalog.slice(0, 3);
 
   return (
     <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10 space-y-14">
@@ -224,7 +240,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigate }) => {
 
               {/* Channel Selector Switches */}
               <div className="mb-3 grid grid-cols-3 gap-1.5">
-                {DECK_CHANNELS.map((ch, idx) => {
+                {channels.map((ch, idx) => {
                   const isAct = idx === channelIdx;
                   return (
                     <button

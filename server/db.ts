@@ -97,6 +97,13 @@ db.exec(`
     FOREIGN KEY (order_id) REFERENCES owned_orders(order_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS catalog_presets (
+    slug TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 try {

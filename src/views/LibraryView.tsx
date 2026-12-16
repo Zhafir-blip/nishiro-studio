@@ -4,9 +4,10 @@ import { CARD_SPRING } from '../components/ui/MotionPrimitives';
 import { FolderHeart, LogIn, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { BRAND_CONFIG, formatRupiah } from '../config/brand';
 import { getOfferBySlug } from '../data/catalog';
-import type { DemoUser, OwnedOrder } from '../types/preset';
+import type { DemoUser, OwnedOrder, TemplateOffer } from '../types/preset';
 
 interface LibraryViewProps {
+  catalog?: TemplateOffer[];
   user: DemoUser | null;
   ownedOrders: OwnedOrder[];
   onNavigate: (hash: string) => void;
@@ -15,6 +16,7 @@ interface LibraryViewProps {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
+  catalog,
   user,
   ownedOrders,
   onNavigate,
@@ -88,7 +90,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {ownedOrders.map((order, idx) => {
-            const offer = getOfferBySlug(order.slug);
+            const offer = catalog?.find((o) => o.slug === order.slug) ?? getOfferBySlug(order.slug);
             if (!offer) return null;
 
             return (
