@@ -99,7 +99,7 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
         res.status(400).json({ error: 'Tidak ada preset valid yang dipilih.' });
         return;
       }
-      if (promoCode === BRAND_CONFIG.promoCode) {
+      if (promoCode === BRAND_CONFIG.promoCode && subtotal >= 15000) {
         discount = Math.min(subtotal, BRAND_CONFIG.promoDiscount);
       }
     }

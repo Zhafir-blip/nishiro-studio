@@ -2,7 +2,7 @@ export const BRAND_CONFIG = {
   name: 'NISHIRO STUDIO',
   systemLabel: 'STUDIO OS 1.0',
   tagline: 'Toko Preset Motion Graphics TikTok & Browser Studio Editor',
-  whatsappNumber: '6281234567890',
+  whatsappNumber: '6285188794067',
   whatsappDefaultMessage:
     'Halo Admin NISHIRO STUDIO, saya mau tanya soal preset motion graphics & render MP4.',
   defaultRenderQuota: 3,

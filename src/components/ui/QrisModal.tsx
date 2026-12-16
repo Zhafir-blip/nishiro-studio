@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { HARDWARE_SPRING } from './MotionPrimitives';
-import { CheckCircle2, Clock, Copy, Download, QrCode, Send, X } from 'lucide-react';
-import { BRAND_CONFIG, formatRupiah } from '../../config/brand';
+import { CheckCircle2, Clock, Copy, Download, MessageCircle, QrCode, Send, X } from 'lucide-react';
+import { BRAND_CONFIG, formatRupiah, getWhatsAppUrl } from '../../config/brand';
 import { api } from '../../services/api';
 import type { TransactionRecord } from '../../types/preset';
 
@@ -374,6 +374,17 @@ export const QrisModal: React.FC<QrisModalProps> = ({ request, onClose }) => {
               )}
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                <a
+                  href={getWhatsAppUrl(
+                    `Halo Admin NISHIRO STUDIO, saya sudah bayar QRIS untuk invoice ${tx.code} (${formatRupiah(tx.totalPaid)})${rrnInput.trim() ? ` dengan RRN ${rrnInput.trim()}` : ''}. Mohon dibantu konfirmasi ya!`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="keycap-dark px-4 py-2.5 text-xs font-bold"
+                >
+                  <MessageCircle className="h-4 w-4 text-[#00A859]" />
+                  <span>Konfirmasi via WA Admin</span>
+                </a>
                 <button type="button" onClick={onClose} className="keycap px-4 py-2.5 text-xs font-semibold">
                   Tutup
                 </button>

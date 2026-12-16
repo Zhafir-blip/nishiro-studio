@@ -95,7 +95,7 @@ var BRAND_CONFIG = {
   name: "NISHIRO STUDIO",
   systemLabel: "STUDIO OS 1.0",
   tagline: "Toko Preset Motion Graphics TikTok & Browser Studio Editor",
-  whatsappNumber: "6281234567890",
+  whatsappNumber: "6285188794067",
   whatsappDefaultMessage: "Halo Admin NISHIRO STUDIO, saya mau tanya soal preset motion graphics & render MP4.",
   defaultRenderQuota: 3,
   topUpQuotaAmount: 5,
@@ -4229,7 +4229,7 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
         res.status(400).json({ error: "Tidak ada preset valid yang dipilih." });
         return;
       }
-      if (promoCode === BRAND_CONFIG.promoCode) {
+      if (promoCode === BRAND_CONFIG.promoCode && subtotal >= 15e3) {
         discount = Math.min(subtotal, BRAND_CONFIG.promoDiscount);
       }
     }
