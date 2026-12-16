@@ -8,6 +8,7 @@ create table if not exists public.users (
   password_hash text not null,
   role text not null default 'user' check (role in ('user', 'admin')),
   avatar_initials text not null,
+  avatar_url text,
   created_at timestamptz not null default now()
 );
 

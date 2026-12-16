@@ -174,13 +174,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ onShowToast, onRefreshGlob
                 )}
               </div>
               <div className="module-well p-3">
-                <span className="block text-[10px] text-[#7E8087]">TELEGRAM ADMIN ALERT</span>
-                <span
-                  className={`font-bold ${
-                    data.health.telegramConfigured ? 'text-[#007E43]' : 'text-[#585A60]'
-                  }`}
-                >
-                  {data.health.telegramConfigured ? 'Aktif ✓' : 'Opsional (Belum Diset)'}
+                <span className="block text-[10px] text-[#7E8087]">GOOGLE LOGIN & TELEGRAM</span>
+                <span className="font-bold text-[#18191B]">
+                  Google:{' '}
+                  <span className={data.health.googleAuthConfigured ? 'text-[#007E43]' : 'text-[#585A60]'}>
+                    {data.health.googleAuthConfigured ? 'Aktif ✓' : 'Belum Diset'}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[10px] text-[#585A60]">
+                  Telegram: {data.health.telegramConfigured ? 'Aktif ✓' : 'Opsional (Belum Diset)'}
                 </span>
               </div>
             </div>

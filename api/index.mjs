@@ -59,6 +59,11 @@ var GITHUB_REF = (process.env.GITHUB_REF || "main").trim();
 var RENDER_WEBHOOK_SECRET = (process.env.RENDER_WEBHOOK_SECRET || "").trim();
 var TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
 var TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || "").trim();
+var GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || "").trim();
+var ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || "admin@nishiro.studio,zhafirsulaiman2@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
+);
+var ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN ? process.env.ALLOW_DEMO_LOGIN === "true" : true;
 var MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || "";
 var MIDTRANS_IS_PRODUCTION = process.env.MIDTRANS_IS_PRODUCTION === "true";
 function ensureServerDirectories() {
@@ -601,6 +606,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
     avatar_initials TEXT NOT NULL,
+    avatar_url TEXT,
     created_at TEXT NOT NULL
   );
 
@@ -670,6 +676,10 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 `);
+try {
+  db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT");
+} catch {
+}
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");
@@ -777,7 +787,8 @@ function mapUserRow(row) {
     name: String(row.name),
     email: String(row.email),
     role: row.role === "admin" ? "admin" : "user",
-    avatarInitials: String(row.avatar_initials)
+    avatarInitials: String(row.avatar_initials),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : void 0
   };
 }
 function createSessionForUser(userId) {
@@ -1922,6 +1933,7 @@ adminRouter.get("/overview", async (_req, res) => {
       qrisNmid: qrisMeta.nmid,
       renderEngine: RENDER_ENGINE,
       telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+      googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
       activeRenderJobId: getActiveRenderJobId()
     },
     transactions: txRows.map((row) => ({
@@ -1989,6 +2001,80 @@ var COOKIE_OPTIONS = {
 authRouter.get("/me", (req, res) => {
   res.json({ user: req.user ?? null });
 });
+authRouter.get("/providers", (_req, res) => {
+  res.json({
+    googleClientId: GOOGLE_CLIENT_ID || null,
+    googleEnabled: Boolean(GOOGLE_CLIENT_ID),
+    allowDemoLogin: ALLOW_DEMO_LOGIN
+  });
+});
+authRouter.post("/google", async (req, res) => {
+  if (!GOOGLE_CLIENT_ID) {
+    res.status(503).json({ error: "Google Login belum dikonfigurasi (GOOGLE_CLIENT_ID kosong)." });
+    return;
+  }
+  const credential = String(req.body?.credential ?? "").trim();
+  if (!credential) {
+    res.status(400).json({ error: "Credential token Google wajib dikirim." });
+    return;
+  }
+  let payload;
+  try {
+    const resp = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`,
+      { signal: AbortSignal.timeout(8e3) }
+    );
+    if (!resp.ok) {
+      res.status(401).json({ error: "Token Google tidak valid atau kedaluwarsa." });
+      return;
+    }
+    payload = await resp.json();
+  } catch {
+    res.status(502).json({ error: "Gagal memverifikasi token ke Google OAuth." });
+    return;
+  }
+  const emailVerified = payload.email_verified === true || payload.email_verified === "true";
+  const validIssuer = payload.iss === "https://accounts.google.com" || payload.iss === "accounts.google.com";
+  const expiresAtMs = Number(payload.exp ?? 0) * 1e3;
+  const email = String(payload.email ?? "").trim().toLowerCase();
+  if (!email || !email.includes("@") || payload.aud !== GOOGLE_CLIENT_ID || !validIssuer || !emailVerified || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+    res.status(401).json({ error: "Token Google tidak valid atau kedaluwarsa." });
+    return;
+  }
+  const displayName = String(payload.name || email.split("@")[0] || "Pengguna Google").trim();
+  const avatarUrl = payload.picture ? String(payload.picture) : null;
+  const isAdmin = ADMIN_EMAILS.has(email);
+  const existing = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+  let userId;
+  if (existing) {
+    userId = String(existing.id);
+    const nextRole = isAdmin ? "admin" : String(existing.role || "user");
+    db.prepare(
+      `UPDATE users SET name = ?, avatar_url = ?, role = ?, avatar_initials = ? WHERE id = ?`
+    ).run(displayName, avatarUrl, nextRole, makeInitials(displayName), userId);
+  } else {
+    userId = `usr_${crypto4.randomBytes(6).toString("hex")}`;
+    const randomPw = crypto4.randomBytes(32).toString("hex");
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      userId,
+      displayName,
+      email,
+      hashPassword(randomPw),
+      isAdmin ? "admin" : "user",
+      makeInitials(displayName),
+      avatarUrl,
+      now
+    );
+  }
+  const token = createSessionForUser(userId);
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+  res.json({ user: mapUserRow(userRow) });
+});
 authRouter.post("/register", (req, res) => {
   const name = String(req.body?.name ?? "").trim();
   const email = String(req.body?.email ?? "").trim().toLowerCase();
@@ -2035,6 +2121,10 @@ authRouter.post("/login", (req, res) => {
   res.json({ user: mapUserRow(userRow) });
 });
 authRouter.post("/demo", (req, res) => {
+  if (!ALLOW_DEMO_LOGIN) {
+    res.status(403).json({ error: "Login demo dinonaktifkan." });
+    return;
+  }
   const account = req.body?.account === "admin" ? "admin" : "user";
   const targetEmail = account === "admin" ? "admin@nishiro.studio" : "kreator@nishiro.studio";
   const userRow = db.prepare("SELECT * FROM users WHERE email = ?").get(targetEmail);
@@ -2625,6 +2715,7 @@ systemRouter.get("/health", async (_req, res) => {
     qrisNmid: qrisMeta.nmid,
     renderEngine: RENDER_ENGINE,
     telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+    googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
     activeRenderJobId: getActiveRenderJobId()
   });
 });

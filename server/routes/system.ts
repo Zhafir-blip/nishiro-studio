@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  GOOGLE_CLIENT_ID,
   PAYMENT_PROVIDER,
   REMOTION_PROJECT_DIR,
   RENDER_ENGINE,
@@ -31,6 +32,7 @@ systemRouter.get('/health', async (_req, res) => {
     qrisNmid: qrisMeta.nmid,
     renderEngine: RENDER_ENGINE,
     telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+    googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
     activeRenderJobId: getActiveRenderJobId(),
   });
 });

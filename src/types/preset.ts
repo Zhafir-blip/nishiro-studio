@@ -168,6 +168,7 @@ export interface DemoUser {
   email: string;
   role: 'user' | 'admin';
   avatarInitials: string;
+  avatarUrl?: string;
 }
 
 export interface BackendHealth {
@@ -182,6 +183,7 @@ export interface BackendHealth {
   qrisNmid?: string | null;
   renderEngine?: 'local' | 'github_actions';
   telegramConfigured?: boolean;
+  googleAuthConfigured?: boolean;
   activeRenderJobId: string | null;
 }
 

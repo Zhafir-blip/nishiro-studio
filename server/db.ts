@@ -28,6 +28,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
     avatar_initials TEXT NOT NULL,
+    avatar_url TEXT,
     created_at TEXT NOT NULL
   );
 
@@ -97,6 +98,12 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 `);
+
+try {
+  db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT');
+} catch {
+  // column already exists
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -226,6 +233,7 @@ export function mapUserRow(row: Record<string, unknown>): DemoUser {
     email: String(row.email),
     role: row.role === 'admin' ? 'admin' : 'user',
     avatarInitials: String(row.avatar_initials),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
   };
 }
 

@@ -85,6 +85,17 @@ export const RENDER_WEBHOOK_SECRET = (process.env.RENDER_WEBHOOK_SECRET || '').t
 export const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 export const TELEGRAM_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || '').trim();
 
+export const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+export const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || 'admin@nishiro.studio,zhafirsulaiman2@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+export const ALLOW_DEMO_LOGIN = process.env.ALLOW_DEMO_LOGIN
+  ? process.env.ALLOW_DEMO_LOGIN === 'true'
+  : true;
+
 export const MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || '';
 export const MIDTRANS_IS_PRODUCTION = process.env.MIDTRANS_IS_PRODUCTION === 'true';
 

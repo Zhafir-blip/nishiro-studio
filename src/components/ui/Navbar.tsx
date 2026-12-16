@@ -173,9 +173,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 className="keycap px-2.5 py-1.5 text-xs font-semibold"
               >
-                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#18191B] font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
-                  {user.avatarInitials}
-                </span>
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-6 rounded-md object-cover border border-[#18191B]"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#18191B] font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
+                    {user.avatarInitials}
+                  </span>
+                )}
                 <span className="hidden sm:inline max-w-[110px] truncate">{user.name}</span>
               </button>
 

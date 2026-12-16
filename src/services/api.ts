@@ -43,6 +43,17 @@ export const api = {
 
   auth: {
     me: () => requestJson<{ user: DemoUser | null }>('/api/auth/me'),
+    providers: () =>
+      requestJson<{
+        googleClientId: string | null;
+        googleEnabled: boolean;
+        allowDemoLogin: boolean;
+      }>('/api/auth/providers'),
+    google: (credential: string) =>
+      requestJson<{ user: DemoUser }>('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ credential }),
+      }),
     login: (email: string, password: string) =>
       requestJson<{ user: DemoUser }>('/api/auth/login', {
         method: 'POST',
