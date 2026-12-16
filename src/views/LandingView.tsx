@@ -20,6 +20,7 @@ import type { TemplateOffer } from '../types/preset';
 
 interface LandingViewProps {
   catalog?: TemplateOffer[];
+  soldCounts?: Record<string, number>;
   onNavigate: (hash: string) => void;
 }
 
@@ -79,7 +80,7 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate }) => {
+export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, onNavigate }) => {
   const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
   const firstOffer =
     activeCatalog.find((o) => o.slug === 'teh-hijau-edit') ?? activeCatalog[0];
@@ -401,7 +402,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate })
             >
               <div className="flex items-center justify-between border-b border-[#C6C6BE] bg-[#E2E2DA] px-4 py-2 font-mono-tech text-[10px] font-bold text-[#585A60]">
                 <span>{item.code} // {item.aspectLabel}</span>
-                <span>{item.soldCount} TERJUAL</span>
+                <span>{soldCounts?.[item.slug] ?? item.soldCount} TERJUAL</span>
               </div>
 
               <div className="p-4 flex flex-1 flex-col gap-3">

@@ -22,7 +22,7 @@ create table if not exists public.sessions (
 create table if not exists public.transactions (
   id text primary key,
   code text not null unique,
-  user_id text not null references public.users(id) on delete cascade,
+  user_id text not null,
   type text not null check (type in ('preset', 'quota')),
   target_order_id text,
   items_json jsonb not null,
@@ -35,12 +35,13 @@ create table if not exists public.transactions (
   provider_ref text,
   qr_string text,
   rrn_claim text,
+  paid_at timestamptz,
   created_at timestamptz not null default now()
 );
 
 create table if not exists public.owned_orders (
   order_id text primary key,
-  user_id text not null references public.users(id) on delete cascade,
+  user_id text not null,
   slug text not null,
   remaining_quota integer not null default 3,
   total_quota integer not null default 3,
@@ -125,3 +126,14 @@ create table if not exists public.cloud_render_jobs (
 create index if not exists idx_cloud_render_jobs_order on public.cloud_render_jobs(order_id);
 grant all on table public.cloud_render_jobs to service_role;
 grant select on table public.cloud_render_jobs to anon, authenticated;
+
+-- Hak akses penuh untuk service_role pada tabel transaksi & akun (terlindungi dari anon)
+create index if not exists idx_users_email on public.users(email);
+create index if not exists idx_transactions_status on public.transactions(status);
+create index if not exists idx_owned_orders_user_slug on public.owned_orders(user_id, slug);
+grant all on table public.users to service_role;
+grant all on table public.transactions to service_role;
+grant all on table public.owned_orders to service_role;
+revoke all on table public.users from anon, authenticated;
+revoke all on table public.transactions from anon, authenticated;
+revoke all on table public.owned_orders from anon, authenticated;

@@ -25,6 +25,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+export type SoldBreakdownMap = Record<string, { base: number; real: number; total: number }>;
+
 export interface AdminOverviewResponse {
   kpis: {
     totalRevenue: number;
@@ -79,7 +81,10 @@ export const api = {
   },
 
   payments: {
-    stats: () => requestJson<{ soldCounts: Record<string, number> }>('/api/payments/stats'),
+    stats: () =>
+      requestJson<{ soldCounts: Record<string, number>; breakdown?: SoldBreakdownMap }>(
+        '/api/payments/stats'
+      ),
     orders: () =>
       requestJson<{ ownedOrders: OwnedOrder[]; transactions: TransactionRecord[] }>(
         '/api/payments/orders'
@@ -183,24 +188,36 @@ export const api = {
         body: JSON.stringify({ force }),
       }),
     presets: () =>
-      requestJson<{ presets: TemplateOffer[]; storageMode: 'supabase' | 'local' }>(
-        '/api/admin/presets'
-      ),
+      requestJson<{
+        presets: TemplateOffer[];
+        soldCounts?: Record<string, number>;
+        soldBreakdown?: SoldBreakdownMap;
+        storageMode: 'supabase' | 'local';
+      }>('/api/admin/presets'),
     savePreset: (preset: Partial<TemplateOffer> & { name: string; price: number }) =>
-      requestJson<{ preset: TemplateOffer; presets: TemplateOffer[] }>('/api/admin/presets', {
+      requestJson<{
+        preset: TemplateOffer;
+        presets: TemplateOffer[];
+        soldCounts?: Record<string, number>;
+        soldBreakdown?: SoldBreakdownMap;
+      }>('/api/admin/presets', {
         method: 'POST',
         body: JSON.stringify(preset),
       }),
     deletePreset: (slug: string) =>
-      requestJson<{ ok: boolean; presets: TemplateOffer[] }>(
-        `/api/admin/presets/${encodeURIComponent(slug)}`,
-        { method: 'DELETE' }
-      ),
+      requestJson<{
+        ok: boolean;
+        presets: TemplateOffer[];
+        soldCounts?: Record<string, number>;
+        soldBreakdown?: SoldBreakdownMap;
+      }>(`/api/admin/presets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
     restoreDefaultPresets: () =>
-      requestJson<{ ok: boolean; presets: TemplateOffer[] }>(
-        '/api/admin/presets/restore-defaults',
-        { method: 'POST' }
-      ),
+      requestJson<{
+        ok: boolean;
+        presets: TemplateOffer[];
+        soldCounts?: Record<string, number>;
+        soldBreakdown?: SoldBreakdownMap;
+      }>('/api/admin/presets/restore-defaults', { method: 'POST' }),
     testUnlock: (slug: string) =>
       requestJson<{ order: OwnedOrder }>('/api/admin/test-unlock', {
         method: 'POST',

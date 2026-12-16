@@ -294,3 +294,53 @@ export async function listCloudRenderJobsForUser(userId: string): Promise<Render
     .all(userId);
   return rows.map((r) => mapRenderJobRow(r as Record<string, unknown>)).filter((j) => Boolean(j.streamUrl));
 }
+
+export async function listRecentCloudRenderJobs(limit = 30): Promise<CloudRenderJobRow[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?order=created_at.desc&limit=${limit}`,
+        {
+          headers: supabaseHeaders({ Accept: 'application/json' }),
+          signal: AbortSignal.timeout(6000),
+        }
+      );
+      if (resp.ok) {
+        const rows = (await resp.json()) as Record<string, unknown>[];
+        return rows.map((r) => mapSupabaseJobRow(r));
+      }
+    } catch {
+      // fall through to SQLite
+    }
+  }
+
+  const rows = db
+    .prepare('SELECT * FROM render_jobs ORDER BY created_at DESC LIMIT ?')
+    .all(limit);
+  return rows.map((r) => mapSupabaseJobRow(r as Record<string, unknown>));
+}
+
+export async function countCompletedCloudRenderJobs(): Promise<number> {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?select=id&status=eq.completed`,
+        {
+          headers: supabaseHeaders({ Accept: 'application/json' }),
+          signal: AbortSignal.timeout(6000),
+        }
+      );
+      if (resp.ok) {
+        const rows = (await resp.json()) as unknown[];
+        return rows.length;
+      }
+    } catch {
+      // fall through to SQLite
+    }
+  }
+
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`)
+    .get();
+  return Number(row?.cnt ?? 0);
+}

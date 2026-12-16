@@ -124,7 +124,7 @@ var TEMPLATE_CATALOG = [
     price: 15e3,
     originalPrice: 25e3,
     discountPercent: 40,
-    soldCount: 64,
+    soldCount: 0,
     defaultQuota: 3,
     previewVideo: "/previews/teh-hijau-edit.mp4",
     posterImage: "/previews/teh-hijau-edit.jpg",
@@ -150,7 +150,7 @@ var TEMPLATE_CATALOG = [
     price: 15e3,
     originalPrice: 25e3,
     discountPercent: 40,
-    soldCount: 53,
+    soldCount: 0,
     defaultQuota: 3,
     previewVideo: "/previews/teh-hijau-edit.mp4",
     posterImage: "/samples/teh-hijau/teh-hijau-2.jpg",
@@ -177,7 +177,7 @@ var TEMPLATE_CATALOG = [
     price: 25e3,
     originalPrice: 45e3,
     discountPercent: 44,
-    soldCount: 19,
+    soldCount: 0,
     defaultQuota: 5,
     previewVideo: "/previews/teh-hijau-edit.mp4",
     posterImage: "/samples/generic/blossom-sky.jpg",
@@ -883,105 +883,6 @@ function mapRenderJobRow(row) {
     errorMessage: row.error_message ? String(row.error_message) : void 0
   };
 }
-function mapOwnedOrderRow(row) {
-  const orderId = String(row.order_id);
-  const jobRows = db.prepare(
-    `SELECT * FROM render_jobs WHERE order_id = ? AND status IN ('completed', 'queued', 'running') ORDER BY created_at DESC LIMIT 10`
-  ).all(orderId);
-  return {
-    orderId,
-    slug: String(row.slug),
-    remainingQuota: Number(row.remaining_quota),
-    totalQuota: Number(row.total_quota),
-    purchasedAt: String(row.purchased_at),
-    updatedAt: String(row.updated_at),
-    config: JSON.parse(String(row.config_json)),
-    renderHistory: jobRows.map(mapRenderJobRow)
-  };
-}
-function mapTransactionRow(row) {
-  return {
-    id: String(row.id),
-    code: String(row.code),
-    type: row.type === "quota" ? "quota" : "preset",
-    items: JSON.parse(String(row.items_json)),
-    subtotal: Number(row.subtotal),
-    discount: Number(row.discount),
-    uniqueCode: Number(row.unique_code),
-    totalPaid: Number(row.total_paid),
-    status: String(row.status) === "LUNAS" ? "LUNAS" : "PENDING",
-    provider: String(row.provider ?? "sandbox"),
-    qrString: row.qr_string ? String(row.qr_string) : void 0,
-    rrnClaim: row.rrn_claim ? String(row.rrn_claim) : void 0,
-    createdAt: String(row.created_at)
-  };
-}
-function settleTransactionAndUnlock(txId) {
-  const txRow = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
-  if (!txRow) return null;
-  if (String(txRow.status) === "LUNAS") {
-    return mapTransactionRow(txRow);
-  }
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const userId = String(txRow.user_id);
-  const type = String(txRow.type);
-  const items = JSON.parse(String(txRow.items_json));
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare(`UPDATE transactions SET status = 'LUNAS', paid_at = ? WHERE id = ?`).run(
-      now,
-      txId
-    );
-    if (type === "quota" && txRow.target_order_id) {
-      db.prepare(
-        `UPDATE owned_orders
-         SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
-         WHERE order_id = ?`
-      ).run(
-        BRAND_CONFIG.topUpQuotaAmount,
-        BRAND_CONFIG.topUpQuotaAmount,
-        now,
-        String(txRow.target_order_id)
-      );
-    } else {
-      items.forEach((item, idx) => {
-        const offer = getOfferBySlug(item.slug);
-        if (!offer) return;
-        const existing = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, item.slug);
-        if (existing) {
-          db.prepare(
-            `UPDATE owned_orders
-             SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
-             WHERE order_id = ?`
-          ).run(offer.defaultQuota, offer.defaultQuota, now, String(existing.order_id));
-        } else {
-          const randSuffix = crypto.randomBytes(2).toString("hex").toUpperCase();
-          const newOrderId = `ORD-${Date.now().toString().slice(-4)}-${randSuffix}${idx}`;
-          const defaultCfg = cloneDefaultConfig(item.slug);
-          db.prepare(
-            `INSERT INTO owned_orders (order_id, user_id, slug, remaining_quota, total_quota, purchased_at, updated_at, config_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(
-            newOrderId,
-            userId,
-            item.slug,
-            offer.defaultQuota,
-            offer.defaultQuota,
-            now,
-            now,
-            JSON.stringify(defaultCfg)
-          );
-        }
-      });
-    }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
-  const updated = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
-  return updated ? mapTransactionRow(updated) : null;
-}
 
 // server/services/sessionToken.ts
 import crypto2 from "node:crypto";
@@ -1096,7 +997,7 @@ function requireAdmin(req, res, next) {
 }
 
 // server/routes/admin.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import { Router } from "express";
 import multer from "multer";
 
@@ -1217,7 +1118,7 @@ function normalizePresetPayload(input) {
     price,
     originalPrice,
     discountPercent,
-    soldCount: Math.max(0, Math.round(Number(input.soldCount ?? builtIn?.soldCount ?? 0))),
+    soldCount: input.soldCount !== void 0 && input.soldCount !== null && Number.isFinite(Number(input.soldCount)) ? Math.max(0, Math.round(Number(input.soldCount))) : builtIn?.soldCount ?? 0,
     defaultQuota: Math.max(1, Math.min(20, Math.round(Number(input.defaultQuota ?? builtIn?.defaultQuota ?? 3)))),
     previewVideo: String(
       input.previewVideo || builtIn?.previewVideo || "/previews/teh-hijau-edit.mp4"
@@ -1433,8 +1334,1097 @@ async function uploadOrderMedia(orderId, folder, originalName, contentType, buff
   };
 }
 
-// server/services/paymentGateway.ts
+// server/services/cloudRenderStore.ts
+function supabaseHeaders2(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    ...extra ?? {}
+  };
+}
+function mapSupabaseJobRow(row) {
+  const mapped = mapRenderJobRow(row);
+  return {
+    ...mapped,
+    userId: String(row.user_id ?? ""),
+    renderPresetId: row.render_preset_id ? String(row.render_preset_id) : void 0,
+    testClip: Boolean(row.test_clip),
+    outputFile: row.output_file ? String(row.output_file) : void 0
+  };
+}
+async function createCloudRenderJob(params) {
+  try {
+    db.prepare(
+      `INSERT OR REPLACE INTO render_jobs (
+        id, order_id, user_id, slug, preset_name, engine, resolution, fps_label,
+        render_preset_id, test_clip, status, progress, stage, current_frame, total_frames, eta_sec, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, 0, ?, ?, ?)`
+    ).run(
+      params.id,
+      params.orderId,
+      params.userId,
+      params.slug,
+      params.presetName,
+      params.engine,
+      params.resolution,
+      params.fpsLabel,
+      params.renderPresetId,
+      params.testClip ? 1 : 0,
+      params.stage,
+      params.totalFrames,
+      params.etaSec,
+      params.createdAt
+    );
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/cloud_render_jobs`, {
+      method: "POST",
+      headers: supabaseHeaders2({
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+      }),
+      body: JSON.stringify({
+        id: params.id,
+        order_id: params.orderId,
+        user_id: params.userId,
+        slug: params.slug,
+        preset_name: params.presetName,
+        engine: params.engine,
+        resolution: params.resolution,
+        fps_label: params.fpsLabel,
+        render_preset_id: params.renderPresetId,
+        test_clip: params.testClip,
+        status: "queued",
+        progress: 0,
+        stage: params.stage,
+        current_frame: 0,
+        total_frames: params.totalFrames,
+        eta_sec: params.etaSec,
+        created_at: params.createdAt
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (resp.ok) {
+      const rows = await resp.json();
+      if (rows[0]) return mapSupabaseJobRow(rows[0]);
+    }
+  }
+  return {
+    id: params.id,
+    orderId: params.orderId,
+    userId: params.userId,
+    slug: params.slug,
+    presetName: params.presetName,
+    engine: params.engine,
+    resolution: params.resolution,
+    fpsLabel: params.fpsLabel,
+    renderPresetId: params.renderPresetId,
+    testClip: params.testClip,
+    status: "queued",
+    progress: 0,
+    stage: params.stage,
+    currentFrame: 0,
+    totalFrames: params.totalFrames,
+    etaSec: params.etaSec,
+    createdAt: params.createdAt,
+    expiresAt: params.createdAt,
+    downloadUrl: "",
+    streamUrl: ""
+  };
+}
+async function updateCloudRenderJob(jobId, patch) {
+  const localCols = [];
+  const localVals = [];
+  const supaBody = {};
+  if (patch.status !== void 0) {
+    localCols.push("status = ?");
+    localVals.push(patch.status);
+    supaBody.status = patch.status;
+  }
+  if (patch.progress !== void 0) {
+    const p = Math.max(0, Math.min(100, Math.round(patch.progress)));
+    localCols.push("progress = ?");
+    localVals.push(p);
+    supaBody.progress = p;
+  }
+  if (patch.stage !== void 0) {
+    localCols.push("stage = ?");
+    localVals.push(patch.stage);
+    supaBody.stage = patch.stage;
+  }
+  if (patch.currentFrame !== void 0) {
+    localCols.push("current_frame = ?");
+    localVals.push(patch.currentFrame);
+    supaBody.current_frame = patch.currentFrame;
+  }
+  if (patch.etaSec !== void 0) {
+    const eta = Math.max(0, Math.round(patch.etaSec));
+    localCols.push("eta_sec = ?");
+    localVals.push(eta);
+    supaBody.eta_sec = eta;
+  }
+  if (patch.outputFile !== void 0) {
+    localCols.push("output_file = ?");
+    localVals.push(patch.outputFile);
+    supaBody.output_file = patch.outputFile;
+  }
+  if (patch.errorMessage !== void 0) {
+    localCols.push("error_message = ?");
+    localVals.push(patch.errorMessage);
+    supaBody.error_message = patch.errorMessage;
+  }
+  if (patch.expiresAt !== void 0) {
+    localCols.push("expires_at = ?");
+    localVals.push(patch.expiresAt);
+    supaBody.expires_at = patch.expiresAt;
+  }
+  if (localCols.length > 0) {
+    try {
+      localVals.push(jobId);
+      db.prepare(`UPDATE render_jobs SET ${localCols.join(", ")} WHERE id = ?`).run(...localVals);
+    } catch {
+    }
+  }
+  if (isSupabaseConfigured() && Object.keys(supaBody).length > 0) {
+    try {
+      await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}`,
+        {
+          method: "PATCH",
+          headers: supabaseHeaders2({ "Content-Type": "application/json" }),
+          body: JSON.stringify(supaBody),
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+    } catch {
+    }
+  }
+}
+async function getCloudRenderJob(jobId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}&limit=1`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapSupabaseJobRow(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  if (!row) return null;
+  return mapSupabaseJobRow(row);
+}
+async function listCloudRenderJobsForOrder(orderId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?order_id=eq.${encodeURIComponent(orderId)}&status=eq.completed&order=created_at.desc&limit=10`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(
+    `SELECT * FROM render_jobs WHERE order_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 10`
+  ).all(orderId);
+  return rows.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+}
+async function listRecentCloudRenderJobs(limit = 30) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?order=created_at.desc&limit=${limit}`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => mapSupabaseJobRow(r));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare("SELECT * FROM render_jobs ORDER BY created_at DESC LIMIT ?").all(limit);
+  return rows.map((r) => mapSupabaseJobRow(r));
+}
+async function countCompletedCloudRenderJobs() {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?select=id&status=eq.completed`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        return rows.length;
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`).get();
+  return Number(row?.cnt ?? 0);
+}
+
+// server/services/commerceStore.ts
 import crypto4 from "node:crypto";
+function supabaseHeaders3(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    ...extra ?? {}
+  };
+}
+function parseJsonField(raw, fallback) {
+  if (raw === null || raw === void 0) return fallback;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+  return raw;
+}
+function mapStoredUser(row) {
+  return {
+    ...mapUserRow(row),
+    passwordHash: String(row.password_hash ?? ""),
+    createdAt: String(row.created_at ?? (/* @__PURE__ */ new Date()).toISOString())
+  };
+}
+function mapStoredTransaction(row) {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    userId: String(row.user_id),
+    type: row.type === "quota" ? "quota" : "preset",
+    targetOrderId: row.target_order_id ? String(row.target_order_id) : null,
+    items: parseJsonField(row.items_json, []),
+    subtotal: Number(row.subtotal ?? 0),
+    discount: Number(row.discount ?? 0),
+    uniqueCode: Number(row.unique_code ?? 0),
+    totalPaid: Number(row.total_paid ?? 0),
+    status: String(row.status) === "LUNAS" ? "LUNAS" : "PENDING",
+    provider: String(row.provider ?? "qris_dynamic"),
+    providerRef: row.provider_ref ? String(row.provider_ref) : null,
+    qrString: row.qr_string ? String(row.qr_string) : void 0,
+    rrnClaim: row.rrn_claim ? String(row.rrn_claim) : void 0,
+    paidAt: row.paid_at ? String(row.paid_at) : null,
+    createdAt: String(row.created_at ?? (/* @__PURE__ */ new Date()).toISOString())
+  };
+}
+function mapStoredOrderBase(row) {
+  const slug = String(row.slug);
+  const fallbackOffer = getOfferBySlug(slug);
+  const defaultCfg = fallbackOffer ? getSchemaOrFallback(fallbackOffer).defaults : {};
+  return {
+    orderId: String(row.order_id),
+    userId: String(row.user_id),
+    slug,
+    remainingQuota: Number(row.remaining_quota ?? 0),
+    totalQuota: Number(row.total_quota ?? 0),
+    purchasedAt: String(row.purchased_at ?? (/* @__PURE__ */ new Date()).toISOString()),
+    updatedAt: String(row.updated_at ?? (/* @__PURE__ */ new Date()).toISOString()),
+    config: parseJsonField(row.config_json, defaultCfg),
+    renderHistory: []
+  };
+}
+function stripOrderUserId(order) {
+  const { userId: _u, ...rest } = order;
+  return rest;
+}
+function stripTxMeta(tx) {
+  const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...rest } = tx;
+  return rest;
+}
+function mirrorUserLocal(user) {
+  try {
+    db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         role = excluded.role,
+         avatar_initials = excluded.avatar_initials,
+         avatar_url = excluded.avatar_url`
+    ).run(
+      user.id,
+      user.name,
+      user.email,
+      user.passwordHash || "supabase-synced",
+      user.role,
+      user.avatarInitials,
+      user.avatarUrl ?? null,
+      user.createdAt
+    );
+  } catch {
+  }
+}
+async function findUserByEmail(email) {
+  const normalized = email.trim().toLowerCase();
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/users?email=eq.${encodeURIComponent(normalized)}&limit=1`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapStoredUser(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalized);
+  return row ? mapStoredUser(row) : null;
+}
+async function ensureUserPersisted(user) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const initials = user.avatarInitials || makeInitials(user.name);
+  mirrorUserLocal({
+    ...user,
+    avatarInitials: initials,
+    passwordHash: "signed-session-placeholder",
+    createdAt: now
+  });
+  if (!isSupabaseConfigured()) return;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/users?on_conflict=id`, {
+      method: "POST",
+      headers: supabaseHeaders3({
+        "Content-Type": "application/json",
+        Prefer: "resolution=ignore-duplicates"
+      }),
+      body: JSON.stringify({
+        id: user.id,
+        name: user.name,
+        email: user.email.trim().toLowerCase(),
+        password_hash: "signed-session-placeholder",
+        role: user.role,
+        avatar_initials: initials,
+        avatar_url: user.avatarUrl ?? null,
+        created_at: now
+      }),
+      signal: AbortSignal.timeout(6e3)
+    });
+  } catch {
+  }
+}
+async function upsertGoogleUser(params) {
+  const email = params.email.trim().toLowerCase();
+  const initials = makeInitials(params.displayName);
+  const existing = await findUserByEmail(email);
+  if (existing) {
+    const nextRole = params.isAdmin ? "admin" : existing.role;
+    const updated = {
+      ...existing,
+      name: params.displayName,
+      avatarUrl: params.avatarUrl ?? existing.avatarUrl,
+      avatarInitials: initials,
+      role: nextRole
+    };
+    mirrorUserLocal(updated);
+    if (isSupabaseConfigured()) {
+      try {
+        await fetch(
+          `${SUPABASE_URL}/rest/v1/users?id=eq.${encodeURIComponent(existing.id)}`,
+          {
+            method: "PATCH",
+            headers: supabaseHeaders3({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              name: updated.name,
+              avatar_url: updated.avatarUrl ?? null,
+              role: updated.role,
+              avatar_initials: updated.avatarInitials
+            }),
+            signal: AbortSignal.timeout(6e3)
+          }
+        );
+      } catch {
+      }
+    }
+    const { passwordHash: _p2, createdAt: _c2, ...demoUser2 } = updated;
+    return demoUser2;
+  }
+  const userId = `usr_${crypto4.randomBytes(6).toString("hex")}`;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const pwHash = hashPassword(crypto4.randomBytes(32).toString("hex"));
+  const created = {
+    id: userId,
+    name: params.displayName,
+    email,
+    role: params.isAdmin ? "admin" : "user",
+    avatarInitials: initials,
+    avatarUrl: params.avatarUrl ?? void 0,
+    passwordHash: pwHash,
+    createdAt: now
+  };
+  mirrorUserLocal(created);
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/users`, {
+      method: "POST",
+      headers: supabaseHeaders3({
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+      }),
+      body: JSON.stringify({
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        password_hash: created.passwordHash,
+        role: created.role,
+        avatar_initials: created.avatarInitials,
+        avatar_url: created.avatarUrl ?? null,
+        created_at: created.createdAt
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      const retry = await findUserByEmail(email);
+      if (retry) {
+        const { passwordHash: _p2, createdAt: _c2, ...demoUser2 } = retry;
+        return demoUser2;
+      }
+      throw new Error(`Gagal menyimpan akun Google ke Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+  const { passwordHash: _p, createdAt: _c, ...demoUser } = created;
+  return demoUser;
+}
+async function registerPasswordUser(params) {
+  const email = params.email.trim().toLowerCase();
+  const id = `usr_${crypto4.randomBytes(6).toString("hex")}`;
+  const initials = makeInitials(params.name);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const pwHash = hashPassword(params.password);
+  const created = {
+    id,
+    name: params.name,
+    email,
+    role: "user",
+    avatarInitials: initials,
+    passwordHash: pwHash,
+    createdAt: now
+  };
+  mirrorUserLocal(created);
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/users`, {
+      method: "POST",
+      headers: supabaseHeaders3({
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+      }),
+      body: JSON.stringify({
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        password_hash: created.passwordHash,
+        role: created.role,
+        avatar_initials: created.avatarInitials,
+        avatar_url: null,
+        created_at: created.createdAt
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal mendaftarkan akun ke Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+  const { passwordHash: _p, createdAt: _c, ...demoUser } = created;
+  return demoUser;
+}
+async function listAllUsers() {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/users?select=id,name,email,role,avatar_initials,avatar_url,created_at&order=created_at.desc&limit=500`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => mapUserRow(r));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare("SELECT * FROM users ORDER BY created_at DESC").all();
+  return rows.map((r) => mapUserRow(r));
+}
+async function getOwnedOrderById(orderId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/owned_orders?order_id=eq.${encodeURIComponent(orderId)}&limit=1`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapStoredOrderBase(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
+  return row ? mapStoredOrderBase(row) : null;
+}
+async function getAuthorizedOwnedOrder(orderId, userId, isAdmin) {
+  const order = await getOwnedOrderById(orderId);
+  if (!order) return null;
+  if (!isAdmin && order.userId !== userId) return null;
+  return order;
+}
+async function getOwnedOrderByUserAndSlug(userId, slug) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/owned_orders?user_id=eq.${encodeURIComponent(userId)}&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapStoredOrderBase(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, slug);
+  return row ? mapStoredOrderBase(row) : null;
+}
+async function createOwnedOrder(params) {
+  const now = params.purchasedAt || (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    db.prepare(
+      `INSERT OR REPLACE INTO owned_orders (
+        order_id, user_id, slug, remaining_quota, total_quota, purchased_at, updated_at, config_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      params.orderId,
+      params.userId,
+      params.slug,
+      params.remainingQuota,
+      params.totalQuota,
+      now,
+      now,
+      JSON.stringify(params.config)
+    );
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/owned_orders?on_conflict=order_id`, {
+      method: "POST",
+      headers: supabaseHeaders3({
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=representation"
+      }),
+      body: JSON.stringify({
+        order_id: params.orderId,
+        user_id: params.userId,
+        slug: params.slug,
+        remaining_quota: params.remainingQuota,
+        total_quota: params.totalQuota,
+        config_json: params.config,
+        purchased_at: now,
+        updated_at: now
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menyimpan order ke Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+  return {
+    orderId: params.orderId,
+    slug: params.slug,
+    remainingQuota: params.remainingQuota,
+    totalQuota: params.totalQuota,
+    purchasedAt: now,
+    updatedAt: now,
+    config: params.config,
+    renderHistory: []
+  };
+}
+async function updateOwnedOrderConfig(orderId, config) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
+      JSON.stringify(config),
+      now,
+      orderId
+    );
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/owned_orders?order_id=eq.${encodeURIComponent(orderId)}`,
+      {
+        method: "PATCH",
+        headers: supabaseHeaders3({
+          "Content-Type": "application/json",
+          Prefer: "return=representation"
+        }),
+        body: JSON.stringify({
+          config_json: config,
+          updated_at: now
+        }),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (resp.ok) {
+      const rows = await resp.json();
+      if (rows[0]) {
+        const order2 = stripOrderUserId(mapStoredOrderBase(rows[0]));
+        order2.renderHistory = await listCloudRenderJobsForOrder(orderId);
+        return order2;
+      }
+    }
+  }
+  const existing = await getOwnedOrderById(orderId);
+  if (!existing) return null;
+  const order = stripOrderUserId(existing);
+  order.renderHistory = await listCloudRenderJobsForOrder(orderId);
+  return order;
+}
+async function adjustOwnedOrderQuota(orderId, deltaRemaining, deltaTotal = 0) {
+  const existing = await getOwnedOrderById(orderId);
+  if (!existing) return null;
+  const nextRemaining = Math.max(0, existing.remainingQuota + deltaRemaining);
+  const nextTotal = Math.max(nextRemaining, existing.totalQuota + deltaTotal);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    db.prepare(
+      `UPDATE owned_orders SET remaining_quota = ?, total_quota = ?, updated_at = ? WHERE order_id = ?`
+    ).run(nextRemaining, nextTotal, now, orderId);
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/owned_orders?order_id=eq.${encodeURIComponent(orderId)}`,
+      {
+        method: "PATCH",
+        headers: supabaseHeaders3({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          remaining_quota: nextRemaining,
+          total_quota: nextTotal,
+          updated_at: now
+        }),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+  }
+  const order = {
+    ...stripOrderUserId(existing),
+    remainingQuota: nextRemaining,
+    totalQuota: nextTotal,
+    updatedAt: now
+  };
+  order.renderHistory = await listCloudRenderJobsForOrder(orderId);
+  return order;
+}
+async function listOwnedOrdersForUser(userId) {
+  let baseOrders = [];
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/owned_orders?user_id=eq.${encodeURIComponent(userId)}&order=updated_at.desc&limit=50`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        baseOrders = rows.map(mapStoredOrderBase);
+      }
+    } catch {
+    }
+  } else {
+    const rows = db.prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`).all(userId);
+    baseOrders = rows.map((r) => mapStoredOrderBase(r));
+  }
+  return Promise.all(
+    baseOrders.map(async (ord) => {
+      const clean = stripOrderUserId(ord);
+      clean.renderHistory = await listCloudRenderJobsForOrder(clean.orderId);
+      return clean;
+    })
+  );
+}
+async function listRecentOwnedOrders(limit = 50) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/owned_orders?order=updated_at.desc&limit=${limit}`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map(mapStoredOrderBase);
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(`SELECT * FROM owned_orders ORDER BY updated_at DESC LIMIT ?`).all(limit);
+  return rows.map((r) => mapStoredOrderBase(r));
+}
+async function createTransactionRecord(params) {
+  try {
+    db.prepare(
+      `INSERT OR REPLACE INTO transactions (
+        id, code, user_id, type, target_order_id, items_json,
+        subtotal, discount, unique_code, total_paid, status,
+        provider, provider_ref, qr_string, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`
+    ).run(
+      params.id,
+      params.code,
+      params.userId,
+      params.type,
+      params.targetOrderId,
+      JSON.stringify(params.items),
+      params.subtotal,
+      params.discount,
+      params.uniqueCode,
+      params.totalPaid,
+      params.provider,
+      params.providerRef,
+      params.qrString,
+      params.createdAt
+    );
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/transactions`, {
+      method: "POST",
+      headers: supabaseHeaders3({
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+      }),
+      body: JSON.stringify({
+        id: params.id,
+        code: params.code,
+        user_id: params.userId,
+        type: params.type,
+        target_order_id: params.targetOrderId,
+        items_json: params.items,
+        subtotal: params.subtotal,
+        discount: params.discount,
+        unique_code: params.uniqueCode,
+        total_paid: params.totalPaid,
+        status: "PENDING",
+        provider: params.provider,
+        provider_ref: params.providerRef,
+        qr_string: params.qrString,
+        created_at: params.createdAt
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal membuat transaksi di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+  }
+  return {
+    id: params.id,
+    code: params.code,
+    type: params.type,
+    items: params.items,
+    subtotal: params.subtotal,
+    discount: params.discount,
+    uniqueCode: params.uniqueCode,
+    totalPaid: params.totalPaid,
+    status: "PENDING",
+    provider: params.provider,
+    qrString: params.qrString,
+    createdAt: params.createdAt
+  };
+}
+async function getTransactionById(txId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?id=eq.${encodeURIComponent(txId)}&limit=1`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapStoredTransaction(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+  return row ? mapStoredTransaction(row) : null;
+}
+async function getTransactionByCode(code) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?code=eq.${encodeURIComponent(code)}&limit=1`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapStoredTransaction(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM transactions WHERE code = ?").get(code);
+  return row ? mapStoredTransaction(row) : null;
+}
+async function listTransactionsForUser(userId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=50`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => stripTxMeta(mapStoredTransaction(r)));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`).all(userId);
+  return rows.map((r) => stripTxMeta(mapStoredTransaction(r)));
+}
+async function claimTransactionRrn(txId, userId, rrn) {
+  const existing = await getTransactionById(txId);
+  if (!existing || existing.userId !== userId) return null;
+  try {
+    db.prepare("UPDATE transactions SET rrn_claim = ? WHERE id = ?").run(rrn, txId);
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/transactions?id=eq.${encodeURIComponent(txId)}`,
+      {
+        method: "PATCH",
+        headers: supabaseHeaders3({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ rrn_claim: rrn }),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+  }
+  return { ...existing, rrnClaim: rrn };
+}
+async function listRecentTransactions(limit = 50) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?order=created_at.desc&limit=${limit}`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map(mapStoredTransaction);
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(`SELECT * FROM transactions ORDER BY created_at DESC LIMIT ?`).all(limit);
+  return rows.map((r) => mapStoredTransaction(r));
+}
+async function getRevenueAndPaidStats() {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?select=total_paid&status=eq.LUNAS`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        let totalRevenue = 0;
+        for (const r of rows) {
+          totalRevenue += Number(r.total_paid ?? 0);
+        }
+        return { totalRevenue, paidTransactions: rows.length };
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare(
+    `SELECT
+        COALESCE(SUM(CASE WHEN status = 'LUNAS' THEN total_paid ELSE 0 END), 0) AS total_revenue,
+        COUNT(CASE WHEN status = 'LUNAS' THEN 1 END) AS paid_count
+       FROM transactions`
+  ).get();
+  return {
+    totalRevenue: Number(row?.total_revenue ?? 0),
+    paidTransactions: Number(row?.paid_count ?? 0)
+  };
+}
+async function settleTransactionAndUnlockAsync(txId) {
+  const tx = await getTransactionById(txId);
+  if (!tx) return null;
+  if (tx.status === "LUNAS") return stripTxMeta(tx);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/transactions?id=eq.${encodeURIComponent(txId)}&status=eq.PENDING`,
+      {
+        method: "PATCH",
+        headers: supabaseHeaders3({
+          "Content-Type": "application/json",
+          Prefer: "return=representation"
+        }),
+        body: JSON.stringify({ status: "LUNAS", paid_at: now }),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal konfirmasi transaksi di Supabase (${resp.status}): ${txt.slice(0, 120)}`);
+    }
+    const updatedRows = await resp.json();
+    if (updatedRows.length === 0) {
+      const latest = await getTransactionById(txId);
+      return latest ? stripTxMeta(latest) : stripTxMeta({ ...tx, status: "LUNAS" });
+    }
+  }
+  try {
+    db.prepare(`UPDATE transactions SET status = 'LUNAS', paid_at = ? WHERE id = ?`).run(now, txId);
+  } catch {
+  }
+  if (tx.type === "quota" && tx.targetOrderId) {
+    await adjustOwnedOrderQuota(
+      tx.targetOrderId,
+      BRAND_CONFIG.topUpQuotaAmount,
+      BRAND_CONFIG.topUpQuotaAmount
+    );
+  } else {
+    for (let idx = 0; idx < tx.items.length; idx += 1) {
+      const item = tx.items[idx];
+      const offer = await getCatalogOfferBySlug(item.slug) ?? getOfferBySlug(item.slug);
+      if (!offer) continue;
+      const existing = await getOwnedOrderByUserAndSlug(tx.userId, offer.slug);
+      if (existing) {
+        await adjustOwnedOrderQuota(existing.orderId, offer.defaultQuota, offer.defaultQuota);
+      } else {
+        const randSuffix = crypto4.randomBytes(2).toString("hex").toUpperCase();
+        const newOrderId = `ORD-${Date.now().toString().slice(-4)}-${randSuffix}${idx}`;
+        const schema = getSchemaOrFallback(offer);
+        await createOwnedOrder({
+          orderId: newOrderId,
+          userId: tx.userId,
+          slug: offer.slug,
+          remainingQuota: offer.defaultQuota,
+          totalQuota: offer.defaultQuota,
+          config: JSON.parse(JSON.stringify(schema.defaults)),
+          purchasedAt: now
+        });
+      }
+    }
+  }
+  return stripTxMeta({ ...tx, status: "LUNAS", paidAt: now });
+}
+async function computeRealtimeSoldStats() {
+  const catalog = await listCatalog();
+  const baseBySlug = {};
+  const realBySlug = {};
+  for (const item of catalog) {
+    baseBySlug[item.slug] = Math.max(0, Math.round(Number(item.soldCount ?? 0)));
+    realBySlug[item.slug] = 0;
+  }
+  let paidItemsList = [];
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/transactions?select=items_json&status=eq.LUNAS&type=eq.preset`,
+        {
+          headers: supabaseHeaders3({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        paidItemsList = rows.map(
+          (r) => parseJsonField(r.items_json, [])
+        );
+      }
+    } catch {
+    }
+  } else {
+    const rows = db.prepare(`SELECT items_json FROM transactions WHERE status = 'LUNAS' AND type = 'preset'`).all();
+    paidItemsList = rows.map(
+      (r) => parseJsonField(r.items_json, [])
+    );
+  }
+  for (const items of paidItemsList) {
+    for (const item of items) {
+      if (!item?.slug) continue;
+      realBySlug[item.slug] = (realBySlug[item.slug] ?? 0) + 1;
+    }
+  }
+  const soldCounts = {};
+  const breakdown = {};
+  const allSlugs = /* @__PURE__ */ new Set([...Object.keys(baseBySlug), ...Object.keys(realBySlug)]);
+  for (const slug of allSlugs) {
+    const base = baseBySlug[slug] ?? 0;
+    const real = realBySlug[slug] ?? 0;
+    const total = base + real;
+    soldCounts[slug] = total;
+    breakdown[slug] = { base, real, total };
+  }
+  return { soldCounts, breakdown };
+}
+
+// server/services/paymentGateway.ts
+import crypto5 from "node:crypto";
 
 // server/services/qrisDynamic.ts
 import QRCode from "qrcode";
@@ -1648,13 +2638,13 @@ async function createQrisCharge(params) {
 function verifyMidtransSignature(orderId, statusCode, grossAmount, signatureKey) {
   if (!MIDTRANS_SERVER_KEY || !signatureKey) return false;
   const raw = `${orderId}${statusCode}${grossAmount}${MIDTRANS_SERVER_KEY}`;
-  const expected = crypto4.createHash("sha512").update(raw).digest("hex");
+  const expected = crypto5.createHash("sha512").update(raw).digest("hex");
   return expected === signatureKey;
 }
 
 // server/services/renderWorker.ts
 import { execFile, spawn } from "node:child_process";
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 import fs3 from "node:fs";
 import path4 from "node:path";
 var REMOTION_SLUGS = /* @__PURE__ */ new Set([
@@ -1842,7 +2832,7 @@ async function renderRemotionStill(params) {
       Math.min(offer.totalFrames - 1, Math.round(params.timeSec * offer.fps))
     );
     const propsObj = buildRemotionProps(params.slug, params.config);
-    const hash = crypto5.createHash("sha1").update(JSON.stringify({ orderId: params.orderId, slug: params.slug, frame, propsObj })).digest("hex").slice(0, 14);
+    const hash = crypto6.createHash("sha1").update(JSON.stringify({ orderId: params.orderId, slug: params.slug, frame, propsObj })).digest("hex").slice(0, 14);
     const outName = `still_${params.slug}_${frame}_${hash}.png`;
     const outPath = path4.join(STILLS_STORAGE_DIR, outName);
     if (!fs3.existsSync(outPath)) {
@@ -2277,99 +3267,110 @@ function cancelRenderJob(jobId) {
 var adminRouter = Router();
 adminRouter.use(requireAdmin);
 adminRouter.get("/overview", async (_req, res) => {
-  const txRows = db.prepare(
-    `SELECT t.*, u.name AS user_name, u.email AS user_email
-       FROM transactions t
-       JOIN users u ON u.id = t.user_id
-       ORDER BY t.created_at DESC
-       LIMIT 40`
-  ).all();
-  const orderRows = db.prepare(
-    `SELECT o.*, u.name AS user_name, u.email AS user_email
-       FROM owned_orders o
-       JOIN users u ON u.id = o.user_id
-       ORDER BY o.updated_at DESC
-       LIMIT 40`
-  ).all();
-  const jobRows = db.prepare(
-    `SELECT j.*, u.email AS user_email
-       FROM render_jobs j
-       JOIN users u ON u.id = j.user_id
-       ORDER BY j.created_at DESC
-       LIMIT 30`
-  ).all();
-  const statsRow = db.prepare(
-    `SELECT
-        COALESCE(SUM(CASE WHEN status = 'LUNAS' THEN total_paid ELSE 0 END), 0) AS total_revenue,
-        COUNT(CASE WHEN status = 'LUNAS' THEN 1 END) AS paid_count
-       FROM transactions`
-  ).get();
-  const userCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get();
-  const completedRendersRow = db.prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`).get();
-  const ffmpegAvailable = await checkFfmpegAvailable();
-  const qrisMeta = getConfiguredQrisMeta();
-  res.json({
-    kpis: {
-      totalRevenue: Number(statsRow?.total_revenue ?? 0),
-      paidTransactions: Number(statsRow?.paid_count ?? 0),
-      totalUsers: Number(userCountRow?.cnt ?? 0),
-      totalOwnedOrders: orderRows.length,
-      completedRenders: Number(completedRendersRow?.cnt ?? 0)
-    },
-    health: {
-      ok: true,
-      db: "sqlite",
-      remotionAvailable: isRemotionAvailable(),
-      remotionProjectDir: REMOTION_PROJECT_DIR,
-      bundleReady: isBundleReady(),
-      ffmpegAvailable,
-      paymentProvider: PAYMENT_PROVIDER,
-      qrisMerchantName: qrisMeta.merchantName,
-      qrisNmid: qrisMeta.nmid,
-      renderEngine: RENDER_ENGINE,
-      telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
-      googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
-      supabaseConfigured: isSupabaseConfigured(),
-      activeRenderJobId: getActiveRenderJobId()
-    },
-    transactions: txRows.map((row) => ({
-      ...mapTransactionRow(row),
-      userName: String(row.user_name),
-      userEmail: String(row.user_email)
-    })),
-    ownedOrders: orderRows.map((row) => ({
-      ...mapOwnedOrderRow(row),
-      userName: String(row.user_name),
-      userEmail: String(row.user_email)
-    })),
-    renderJobs: jobRows.map((row) => ({
-      ...mapRenderJobRow(row),
-      userEmail: String(row.user_email)
-    }))
-  });
-});
-adminRouter.post("/transactions/:txId/approve", (req, res) => {
-  const settled = settleTransactionAndUnlock(req.params.txId);
-  if (!settled) {
-    res.status(404).json({ error: "Transaksi tidak ditemukan." });
-    return;
+  try {
+    const [
+      users,
+      recentTxs,
+      recentOrders,
+      recentJobs,
+      revenueStats,
+      completedRenders,
+      ffmpegAvailable
+    ] = await Promise.all([
+      listAllUsers(),
+      listRecentTransactions(50),
+      listRecentOwnedOrders(50),
+      listRecentCloudRenderJobs(30),
+      getRevenueAndPaidStats(),
+      countCompletedCloudRenderJobs(),
+      checkFfmpegAvailable()
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const qrisMeta = getConfiguredQrisMeta();
+    res.json({
+      kpis: {
+        totalRevenue: revenueStats.totalRevenue,
+        paidTransactions: revenueStats.paidTransactions,
+        totalUsers: users.length,
+        totalOwnedOrders: recentOrders.length,
+        completedRenders
+      },
+      health: {
+        ok: true,
+        db: isSupabaseConfigured() ? "supabase_postgres" : "sqlite",
+        remotionAvailable: isRemotionAvailable(),
+        remotionProjectDir: REMOTION_PROJECT_DIR,
+        bundleReady: isBundleReady(),
+        ffmpegAvailable,
+        paymentProvider: PAYMENT_PROVIDER,
+        qrisMerchantName: qrisMeta.merchantName,
+        qrisNmid: qrisMeta.nmid,
+        renderEngine: RENDER_ENGINE,
+        telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+        googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+        supabaseConfigured: isSupabaseConfigured(),
+        activeRenderJobId: getActiveRenderJobId()
+      },
+      transactions: recentTxs.map((tx) => {
+        const u = userMap.get(tx.userId);
+        const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...clean } = tx;
+        return {
+          ...clean,
+          userName: u?.name || "Pengguna",
+          userEmail: u?.email || tx.userId
+        };
+      }),
+      ownedOrders: recentOrders.map((ord) => {
+        const u = userMap.get(ord.userId);
+        const { userId: _u, ...clean } = ord;
+        return {
+          ...clean,
+          userName: u?.name || "Pengguna",
+          userEmail: u?.email || ord.userId
+        };
+      }),
+      renderJobs: recentJobs.map((job) => {
+        const u = userMap.get(job.userId);
+        return {
+          ...job,
+          userEmail: u?.email || job.userId
+        };
+      })
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat ringkasan Admin."
+    });
   }
-  res.json({ transaction: settled });
 });
-adminRouter.post("/orders/:orderId/grant-quota", (req, res) => {
-  const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
-  const row = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(req.params.orderId);
-  if (!row) {
-    res.status(404).json({ error: "Order tidak ditemukan." });
-    return;
+adminRouter.post("/transactions/:txId/approve", async (req, res) => {
+  try {
+    const settled = await settleTransactionAndUnlockAsync(String(req.params.txId));
+    if (!settled) {
+      res.status(404).json({ error: "Transaksi tidak ditemukan." });
+      return;
+    }
+    res.json({ transaction: settled });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menyetujui transaksi."
+    });
   }
-  db.prepare(
-    `UPDATE owned_orders
-     SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
-     WHERE order_id = ?`
-  ).run(amount, amount, (/* @__PURE__ */ new Date()).toISOString(), req.params.orderId);
-  const updated = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(req.params.orderId);
-  res.json({ order: mapOwnedOrderRow(updated) });
+});
+adminRouter.post("/orders/:orderId/grant-quota", async (req, res) => {
+  try {
+    const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
+    const updated = await adjustOwnedOrderQuota(String(req.params.orderId), amount, amount);
+    if (!updated) {
+      res.status(404).json({ error: "Order tidak ditemukan." });
+      return;
+    }
+    res.json({ order: updated });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menambah kuota order."
+    });
+  }
 });
 adminRouter.post("/remotion/prebuild-bundle", async (req, res) => {
   try {
@@ -2388,9 +3389,11 @@ var uploadPresetMemory = multer({
 });
 adminRouter.get("/presets", async (_req, res) => {
   try {
-    const presets = await listCatalog();
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
     res.json({
       presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown,
       storageMode: isSupabaseConfigured() ? "supabase" : "local"
     });
   } catch (err) {
@@ -2409,8 +3412,13 @@ adminRouter.post("/presets", async (req, res) => {
     }
     const normalized = normalizePresetPayload({ ...req.body, name, price });
     const saved = await upsertCatalogPreset(normalized);
-    const presets = await listCatalog();
-    res.json({ preset: saved, presets });
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
+    res.json({
+      preset: saved,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal menyimpan preset."
@@ -2420,8 +3428,13 @@ adminRouter.post("/presets", async (req, res) => {
 adminRouter.delete("/presets/:slug", async (req, res) => {
   try {
     await deleteCatalogPreset(String(req.params.slug));
-    const presets = await listCatalog();
-    res.json({ ok: true, presets });
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
+    res.json({
+      ok: true,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal menghapus preset."
@@ -2431,7 +3444,13 @@ adminRouter.delete("/presets/:slug", async (req, res) => {
 adminRouter.post("/presets/restore-defaults", async (_req, res) => {
   try {
     const presets = await restoreBuiltInPresets();
-    res.json({ ok: true, presets });
+    const soldStats = await computeRealtimeSoldStats();
+    res.json({
+      ok: true,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal memulihkan preset bawaan."
@@ -2462,29 +3481,30 @@ adminRouter.post("/test-unlock", async (req, res) => {
       res.status(404).json({ error: "Preset tidak ditemukan." });
       return;
     }
-    const userId = req.user.id;
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const existing = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, slug);
+    const user = req.user;
+    await ensureUserPersisted(user);
+    const existing = await getOwnedOrderByUserAndSlug(user.id, offer.slug);
     if (existing) {
-      if (Number(existing.remaining_quota) <= 0) {
-        db.prepare(
-          `UPDATE owned_orders SET remaining_quota = 10, total_quota = MAX(total_quota, 10), updated_at = ? WHERE order_id = ?`
-        ).run(now, String(existing.order_id));
+      if (existing.remainingQuota <= 0) {
+        const refilled = await adjustOwnedOrderQuota(existing.orderId, 10, 10);
+        res.json({ order: refilled ?? existing });
+        return;
       }
-      const refreshed = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(String(existing.order_id));
-      res.json({ order: mapOwnedOrderRow(refreshed) });
+      const { userId: _u, ...clean } = existing;
+      res.json({ order: clean });
       return;
     }
     const schema = getSchemaOrFallback(offer);
-    const orderId = `ORD-ADM-${crypto6.randomBytes(3).toString("hex").toUpperCase()}`;
-    db.prepare(
-      `INSERT INTO owned_orders (
-        order_id, user_id, slug, remaining_quota, total_quota,
-        purchased_at, updated_at, config_json
-      ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-    ).run(orderId, userId, slug, now, now, JSON.stringify(schema.defaults));
-    const created = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
-    res.json({ order: mapOwnedOrderRow(created) });
+    const orderId = `ORD-ADM-${crypto7.randomBytes(3).toString("hex").toUpperCase()}`;
+    const created = await createOwnedOrder({
+      orderId,
+      userId: user.id,
+      slug: offer.slug,
+      remainingQuota: 10,
+      totalQuota: 10,
+      config: JSON.parse(JSON.stringify(schema.defaults))
+    });
+    res.json({ order: created });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Gagal membuka akses tes Admin."
@@ -2511,7 +3531,6 @@ adminRouter.post("/presets/upload", uploadPresetMemory.single("file"), async (re
 });
 
 // server/routes/auth.ts
-import crypto7 from "node:crypto";
 import { Router as Router2 } from "express";
 var authRouter = Router2();
 var COOKIE_OPTIONS = {
@@ -2567,39 +3586,18 @@ authRouter.post("/google", async (req, res) => {
   const displayName = String(payload.name || email.split("@")[0] || "Pengguna Google").trim();
   const avatarUrl = payload.picture ? String(payload.picture) : null;
   const isAdmin = ADMIN_EMAILS.has(email);
-  const existing = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-  let userId;
-  if (existing) {
-    userId = String(existing.id);
-    const nextRole = isAdmin ? "admin" : String(existing.role || "user");
-    db.prepare(
-      `UPDATE users SET name = ?, avatar_url = ?, role = ?, avatar_initials = ? WHERE id = ?`
-    ).run(displayName, avatarUrl, nextRole, makeInitials(displayName), userId);
-  } else {
-    userId = `usr_${crypto7.randomBytes(6).toString("hex")}`;
-    const randomPw = crypto7.randomBytes(32).toString("hex");
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    db.prepare(
-      `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      userId,
-      displayName,
-      email,
-      hashPassword(randomPw),
-      isAdmin ? "admin" : "user",
-      makeInitials(displayName),
-      avatarUrl,
-      now
-    );
+  try {
+    const user = await upsertGoogleUser({ email, displayName, avatarUrl, isAdmin });
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memproses login Google."
+    });
   }
-  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
-  const user = mapUserRow(userRow);
-  const token = signSessionCookie(user);
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
-authRouter.post("/register", (req, res) => {
+authRouter.post("/register", async (req, res) => {
   const name = String(req.body?.name ?? "").trim();
   const email = String(req.body?.email ?? "").trim().toLowerCase();
   const password = String(req.body?.password ?? "");
@@ -2615,43 +3613,47 @@ authRouter.post("/register", (req, res) => {
     res.status(403).json({ error: "Email admin hanya dapat masuk melalui Google Login resmi." });
     return;
   }
-  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
-  if (existing) {
-    res.status(409).json({ error: "Email sudah terdaftar. Silakan masuk." });
-    return;
+  try {
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      res.status(409).json({ error: "Email sudah terdaftar. Silakan masuk." });
+      return;
+    }
+    const user = await registerPasswordUser({ name, email, password });
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal mendaftarkan akun."
+    });
   }
-  const id = `usr_${crypto7.randomBytes(6).toString("hex")}`;
-  const initials = makeInitials(name);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  db.prepare(
-    `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
-     VALUES (?, ?, ?, ?, 'user', ?, ?)`
-  ).run(id, name, email, hashPassword(password), initials, now);
-  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-  const user = mapUserRow(userRow);
-  const token = signSessionCookie(user);
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
-authRouter.post("/login", (req, res) => {
+authRouter.post("/login", async (req, res) => {
   const email = String(req.body?.email ?? "").trim().toLowerCase();
   const password = String(req.body?.password ?? "");
   if (!email || !password) {
     res.status(400).json({ error: "Email dan password wajib diisi." });
     return;
   }
-  const userRow = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-  if (!userRow || !verifyPassword(password, String(userRow.password_hash))) {
-    res.status(401).json({ error: "Email atau password salah." });
-    return;
+  try {
+    const found = await findUserByEmail(email);
+    if (!found || !verifyPassword(password, found.passwordHash)) {
+      res.status(401).json({ error: "Email atau password salah." });
+      return;
+    }
+    const { passwordHash: _p, createdAt: _c, ...user } = found;
+    if (ADMIN_EMAILS.has(email)) {
+      user.role = "admin";
+    }
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal masuk ke akun."
+    });
   }
-  const user = mapUserRow(userRow);
-  if (ADMIN_EMAILS.has(email)) {
-    user.role = "admin";
-  }
-  const token = signSessionCookie(user);
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
 authRouter.post("/demo", (req, res) => {
   if (!ALLOW_DEMO_LOGIN) {
@@ -2684,239 +3686,6 @@ import fs4 from "node:fs";
 import path5 from "node:path";
 import { Router as Router3 } from "express";
 import multer2 from "multer";
-
-// server/services/cloudRenderStore.ts
-function supabaseHeaders2(extra) {
-  return {
-    apikey: SUPABASE_SERVICE_ROLE_KEY,
-    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-    ...extra ?? {}
-  };
-}
-function mapSupabaseJobRow(row) {
-  const mapped = mapRenderJobRow(row);
-  return {
-    ...mapped,
-    userId: String(row.user_id ?? ""),
-    renderPresetId: row.render_preset_id ? String(row.render_preset_id) : void 0,
-    testClip: Boolean(row.test_clip),
-    outputFile: row.output_file ? String(row.output_file) : void 0
-  };
-}
-async function createCloudRenderJob(params) {
-  try {
-    db.prepare(
-      `INSERT OR REPLACE INTO render_jobs (
-        id, order_id, user_id, slug, preset_name, engine, resolution, fps_label,
-        render_preset_id, test_clip, status, progress, stage, current_frame, total_frames, eta_sec, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, 0, ?, ?, ?)`
-    ).run(
-      params.id,
-      params.orderId,
-      params.userId,
-      params.slug,
-      params.presetName,
-      params.engine,
-      params.resolution,
-      params.fpsLabel,
-      params.renderPresetId,
-      params.testClip ? 1 : 0,
-      params.stage,
-      params.totalFrames,
-      params.etaSec,
-      params.createdAt
-    );
-  } catch {
-  }
-  if (isSupabaseConfigured()) {
-    const resp = await fetch(`${SUPABASE_URL}/rest/v1/cloud_render_jobs`, {
-      method: "POST",
-      headers: supabaseHeaders2({
-        "Content-Type": "application/json",
-        Prefer: "return=representation"
-      }),
-      body: JSON.stringify({
-        id: params.id,
-        order_id: params.orderId,
-        user_id: params.userId,
-        slug: params.slug,
-        preset_name: params.presetName,
-        engine: params.engine,
-        resolution: params.resolution,
-        fps_label: params.fpsLabel,
-        render_preset_id: params.renderPresetId,
-        test_clip: params.testClip,
-        status: "queued",
-        progress: 0,
-        stage: params.stage,
-        current_frame: 0,
-        total_frames: params.totalFrames,
-        eta_sec: params.etaSec,
-        created_at: params.createdAt
-      }),
-      signal: AbortSignal.timeout(8e3)
-    });
-    if (resp.ok) {
-      const rows = await resp.json();
-      if (rows[0]) return mapSupabaseJobRow(rows[0]);
-    }
-  }
-  return {
-    id: params.id,
-    orderId: params.orderId,
-    userId: params.userId,
-    slug: params.slug,
-    presetName: params.presetName,
-    engine: params.engine,
-    resolution: params.resolution,
-    fpsLabel: params.fpsLabel,
-    renderPresetId: params.renderPresetId,
-    testClip: params.testClip,
-    status: "queued",
-    progress: 0,
-    stage: params.stage,
-    currentFrame: 0,
-    totalFrames: params.totalFrames,
-    etaSec: params.etaSec,
-    createdAt: params.createdAt,
-    expiresAt: params.createdAt,
-    downloadUrl: "",
-    streamUrl: ""
-  };
-}
-async function updateCloudRenderJob(jobId, patch) {
-  const localCols = [];
-  const localVals = [];
-  const supaBody = {};
-  if (patch.status !== void 0) {
-    localCols.push("status = ?");
-    localVals.push(patch.status);
-    supaBody.status = patch.status;
-  }
-  if (patch.progress !== void 0) {
-    const p = Math.max(0, Math.min(100, Math.round(patch.progress)));
-    localCols.push("progress = ?");
-    localVals.push(p);
-    supaBody.progress = p;
-  }
-  if (patch.stage !== void 0) {
-    localCols.push("stage = ?");
-    localVals.push(patch.stage);
-    supaBody.stage = patch.stage;
-  }
-  if (patch.currentFrame !== void 0) {
-    localCols.push("current_frame = ?");
-    localVals.push(patch.currentFrame);
-    supaBody.current_frame = patch.currentFrame;
-  }
-  if (patch.etaSec !== void 0) {
-    const eta = Math.max(0, Math.round(patch.etaSec));
-    localCols.push("eta_sec = ?");
-    localVals.push(eta);
-    supaBody.eta_sec = eta;
-  }
-  if (patch.outputFile !== void 0) {
-    localCols.push("output_file = ?");
-    localVals.push(patch.outputFile);
-    supaBody.output_file = patch.outputFile;
-  }
-  if (patch.errorMessage !== void 0) {
-    localCols.push("error_message = ?");
-    localVals.push(patch.errorMessage);
-    supaBody.error_message = patch.errorMessage;
-  }
-  if (patch.expiresAt !== void 0) {
-    localCols.push("expires_at = ?");
-    localVals.push(patch.expiresAt);
-    supaBody.expires_at = patch.expiresAt;
-  }
-  if (localCols.length > 0) {
-    try {
-      localVals.push(jobId);
-      db.prepare(`UPDATE render_jobs SET ${localCols.join(", ")} WHERE id = ?`).run(...localVals);
-    } catch {
-    }
-  }
-  if (isSupabaseConfigured() && Object.keys(supaBody).length > 0) {
-    try {
-      await fetch(
-        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}`,
-        {
-          method: "PATCH",
-          headers: supabaseHeaders2({ "Content-Type": "application/json" }),
-          body: JSON.stringify(supaBody),
-          signal: AbortSignal.timeout(8e3)
-        }
-      );
-    } catch {
-    }
-  }
-}
-async function getCloudRenderJob(jobId) {
-  if (isSupabaseConfigured()) {
-    try {
-      const resp = await fetch(
-        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}&limit=1`,
-        {
-          headers: supabaseHeaders2({ Accept: "application/json" }),
-          signal: AbortSignal.timeout(6e3)
-        }
-      );
-      if (resp.ok) {
-        const rows = await resp.json();
-        if (rows[0]) return mapSupabaseJobRow(rows[0]);
-      }
-    } catch {
-    }
-  }
-  const row = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
-  if (!row) return null;
-  return mapSupabaseJobRow(row);
-}
-async function listCloudRenderJobsForOrder(orderId) {
-  if (isSupabaseConfigured()) {
-    try {
-      const resp = await fetch(
-        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?order_id=eq.${encodeURIComponent(orderId)}&status=eq.completed&order=created_at.desc&limit=10`,
-        {
-          headers: supabaseHeaders2({ Accept: "application/json" }),
-          signal: AbortSignal.timeout(6e3)
-        }
-      );
-      if (resp.ok) {
-        const rows2 = await resp.json();
-        return rows2.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
-      }
-    } catch {
-    }
-  }
-  const rows = db.prepare(
-    `SELECT * FROM render_jobs WHERE order_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 10`
-  ).all(orderId);
-  return rows.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
-}
-async function listCloudRenderJobsForUser(userId) {
-  if (isSupabaseConfigured()) {
-    try {
-      const resp = await fetch(
-        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?user_id=eq.${encodeURIComponent(userId)}&status=eq.completed&order=created_at.desc&limit=30`,
-        {
-          headers: supabaseHeaders2({ Accept: "application/json" }),
-          signal: AbortSignal.timeout(6e3)
-        }
-      );
-      if (resp.ok) {
-        const rows2 = await resp.json();
-        return rows2.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
-      }
-    } catch {
-    }
-  }
-  const rows = db.prepare(
-    `SELECT * FROM render_jobs WHERE user_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 30`
-  ).all(userId);
-  return rows.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
-}
 
 // server/services/githubActionsWorker.ts
 async function dispatchGithubActionsRender(params) {
@@ -2991,64 +3760,67 @@ var uploadMediaMemory = multer2({
   storage: multer2.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 }
 });
-function getAuthorizedOrder(orderId, userId, isAdmin) {
-  const row = isAdmin ? db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId) : db.prepare("SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?").get(orderId, userId);
-  return row;
-}
-async function getOrHydrateAdminTestOrder(orderId, user, slugHint) {
-  const existing = getAuthorizedOrder(orderId, user.id, user.role === "admin");
+async function resolveAuthorizedOrder(orderId, user, slugHint) {
+  const existing = await getAuthorizedOwnedOrder(orderId, user.id, user.role === "admin");
   if (existing) return existing;
   if (user.role === "admin" && orderId.startsWith("ORD-ADM-")) {
     const slug = slugHint || "teh-hijau-edit";
     const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
-    if (!offer) return void 0;
+    if (!offer) return null;
+    await ensureUserPersisted(user);
     const schema = getSchemaOrFallback(offer);
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    try {
-      db.prepare(
-        `INSERT OR IGNORE INTO owned_orders (
-          order_id, user_id, slug, remaining_quota, total_quota,
-          purchased_at, updated_at, config_json
-        ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-      ).run(orderId, user.id, offer.slug, now, now, JSON.stringify(schema.defaults));
-    } catch {
-    }
-    return db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
+    const created = await createOwnedOrder({
+      orderId,
+      userId: user.id,
+      slug: offer.slug,
+      remainingQuota: 10,
+      totalQuota: 10,
+      config: JSON.parse(JSON.stringify(schema.defaults))
+    });
+    return { ...created, userId: user.id };
   }
-  return void 0;
+  return null;
 }
 cloudRouter.get("/order/:orderId", requireAuth, async (req, res) => {
-  const row = await getOrHydrateAdminTestOrder(String(req.params.orderId), req.user);
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
+  try {
+    const row = await resolveAuthorizedOrder(String(req.params.orderId), req.user);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    const { userId: _u, ...order } = row;
+    order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
+    res.json({ order });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat data order."
+    });
   }
-  const order = mapOwnedOrderRow(row);
-  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
-  res.json({ order });
 });
 cloudRouter.post("/save-config", requireAuth, async (req, res) => {
-  const orderId = String(req.body?.orderId ?? "");
-  const config = req.body?.config;
-  if (!orderId || !config) {
-    res.status(400).json({ error: "orderId dan config wajib dikirim." });
-    return;
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    const config = req.body?.config;
+    if (!orderId || !config) {
+      res.status(400).json({ error: "orderId dan config wajib dikirim." });
+      return;
+    }
+    const row = await resolveAuthorizedOrder(orderId, req.user);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    const updated = await updateOwnedOrderConfig(orderId, config);
+    if (!updated) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    res.json({ order: updated });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menyimpan pengaturan editor."
+    });
   }
-  const row = await getOrHydrateAdminTestOrder(orderId, req.user);
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
-  }
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
-    JSON.stringify(config),
-    now,
-    orderId
-  );
-  const updated = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
-  const order = mapOwnedOrderRow(updated);
-  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
-  res.json({ order });
 });
 cloudRouter.post("/upload-photo", requireAuth, uploadMediaMemory.single("file"), async (req, res) => {
   try {
@@ -3058,7 +3830,7 @@ cloudRouter.post("/upload-photo", requireAuth, uploadMediaMemory.single("file"),
       res.status(400).json({ error: "orderId, slotKey, dan file foto wajib diisi." });
       return;
     }
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    const row = await resolveAuthorizedOrder(orderId, req.user);
     if (!row) {
       res.status(404).json({ error: "Order preset tidak ditemukan." });
       return;
@@ -3086,7 +3858,7 @@ cloudRouter.post("/save-sticker-mask", requireAuth, async (req, res) => {
       res.status(400).json({ error: "Format PNG sticker tidak valid." });
       return;
     }
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    const row = await resolveAuthorizedOrder(orderId, req.user);
     if (!row) {
       res.status(404).json({ error: "Order preset tidak ditemukan." });
       return;
@@ -3113,7 +3885,7 @@ cloudRouter.post("/upload-audio", requireAuth, uploadMediaMemory.single("file"),
       res.status(400).json({ error: "orderId dan file audio wajib diisi." });
       return;
     }
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    const row = await resolveAuthorizedOrder(orderId, req.user);
     if (!row) {
       res.status(404).json({ error: "Order preset tidak ditemukan." });
       return;
@@ -3142,7 +3914,7 @@ cloudRouter.post("/preview-still", requireAuth, async (req, res) => {
     const slug = String(req.body?.slug ?? "");
     const timeSec = Number(req.body?.timeSec ?? 0);
     const config = req.body?.config;
-    const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+    const row = await resolveAuthorizedOrder(orderId, req.user, slug);
     if (!row || !config) {
       res.status(404).json({ error: "Order atau config tidak ditemukan." });
       return;
@@ -3161,12 +3933,12 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
     const slug = String(req.body?.slug ?? "");
     const testClip = Boolean(req.body?.testClip);
     const config = req.body?.config;
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user, slug);
+    const row = await resolveAuthorizedOrder(orderId, req.user, slug);
     if (!row) {
       res.status(404).json({ error: "Order preset tidak ditemukan." });
       return;
     }
-    if (Number(row.remaining_quota) <= 0) {
+    if (row.remainingQuota <= 0) {
       res.status(402).json({ error: "Kuota render habis. Silakan top-up +5 kuota." });
       return;
     }
@@ -3176,12 +3948,8 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
       res.status(400).json({ error: "Preset tidak valid." });
       return;
     }
-    const activeConfig = config ?? JSON.parse(String(row.config_json));
-    db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
-      JSON.stringify(activeConfig),
-      (/* @__PURE__ */ new Date()).toISOString(),
-      orderId
-    );
+    const activeConfig = config ?? row.config;
+    await updateOwnedOrderConfig(orderId, activeConfig);
     const chosenPreset = schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema?.renderPresets[0];
     const isCloudWorker = RENDER_ENGINE === "github_actions";
     const engine = isCloudWorker ? "remotion" : REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? "remotion" : "ffmpeg";
@@ -3193,7 +3961,7 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
     const createdJob = await createCloudRenderJob({
       id: jobId,
       orderId,
-      userId: String(row.user_id),
+      userId: row.userId,
       slug,
       presetName: offer.name,
       engine,
@@ -3327,14 +4095,7 @@ cloudRouter.post("/webhook/render-complete", async (req, res) => {
     expiresAt
   });
   if (!wasCompleted) {
-    try {
-      db.prepare(
-        `UPDATE owned_orders
-         SET remaining_quota = MAX(0, remaining_quota - 1), updated_at = ?
-         WHERE order_id = ?`
-      ).run((/* @__PURE__ */ new Date()).toISOString(), job.orderId);
-    } catch {
-    }
+    await adjustOwnedOrderQuota(job.orderId, -1, 0);
   }
   res.json({ ok: true, status: "completed" });
 });
@@ -3400,84 +4161,35 @@ async function notifyRrnClaim(params) {
 
 // server/routes/payments.ts
 var paymentsRouter = Router4();
-paymentsRouter.get("/stats", (_req, res) => {
-  const counts = {};
-  for (const item of TEMPLATE_CATALOG) {
-    counts[item.slug] = item.soldCount;
+paymentsRouter.get("/stats", async (_req, res) => {
+  try {
+    const stats = await computeRealtimeSoldStats();
+    res.json(stats);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat statistik penjualan."
+    });
   }
-  const paidRows = db.prepare(`SELECT items_json FROM transactions WHERE status = 'LUNAS' AND type = 'preset'`).all();
-  for (const row of paidRows) {
-    try {
-      const items = JSON.parse(String(row.items_json));
-      for (const item of items) {
-        if (typeof counts[item.slug] === "number") {
-          counts[item.slug] += 1;
-        }
-      }
-    } catch {
-    }
-  }
-  res.json({ soldCounts: counts });
 });
 paymentsRouter.get("/orders", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const orderRows = db.prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`).all(userId);
-  const txRows = db.prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`).all(userId);
-  const ownedOrders = await Promise.all(
-    orderRows.map(async (row) => {
-      const mapped = mapOwnedOrderRow(row);
-      const cloudJobs = await listCloudRenderJobsForOrder(mapped.orderId);
-      if (cloudJobs.length > 0) {
-        mapped.renderHistory = cloudJobs;
-      }
-      return mapped;
-    })
-  );
-  if (req.user.role === "admin") {
-    const existingIds = new Set(ownedOrders.map((o) => o.orderId));
-    const userCloudJobs = await listCloudRenderJobsForUser(userId);
-    const missingAdminOrders = /* @__PURE__ */ new Map();
-    for (const job of userCloudJobs) {
-      if (job.orderId.startsWith("ORD-ADM-") && !existingIds.has(job.orderId)) {
-        const list = missingAdminOrders.get(job.orderId) ?? [];
-        list.push(job);
-        missingAdminOrders.set(job.orderId, list);
-      }
-    }
-    for (const [orderId, jobs] of missingAdminOrders.entries()) {
-      const slug = jobs[0].slug;
-      const now = jobs[0].createdAt || (/* @__PURE__ */ new Date()).toISOString();
-      const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
-      const schema = offer ? getSchemaOrFallback(offer) : getSchemaBySlug(slug);
-      const defaultConfig = schema?.defaults ?? getSchemaBySlug("teh-hijau-edit").defaults;
-      try {
-        db.prepare(
-          `INSERT OR IGNORE INTO owned_orders (
-            order_id, user_id, slug, remaining_quota, total_quota, config_json, purchased_at, updated_at
-          ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-        ).run(orderId, userId, slug, JSON.stringify(defaultConfig), now, now);
-      } catch {
-      }
-      ownedOrders.push({
-        orderId,
-        slug,
-        remainingQuota: 10,
-        totalQuota: 10,
-        purchasedAt: now,
-        updatedAt: now,
-        config: defaultConfig,
-        renderHistory: jobs
-      });
-    }
+  try {
+    const user = req.user;
+    await ensureUserPersisted(user);
+    const [ownedOrders, transactions] = await Promise.all([
+      listOwnedOrdersForUser(user.id),
+      listTransactionsForUser(user.id)
+    ]);
+    res.json({ ownedOrders, transactions });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memuat riwayat pesanan."
+    });
   }
-  res.json({
-    ownedOrders,
-    transactions: txRows.map(mapTransactionRow)
-  });
 });
 paymentsRouter.post("/qris", requireAuth, async (req, res) => {
   try {
     const user = req.user;
+    await ensureUserPersisted(user);
     const type = req.body?.type === "quota" ? "quota" : "preset";
     const promoCode = String(req.body?.promoCode ?? "").trim().toUpperCase();
     const targetOrderId = req.body?.orderId ? String(req.body.orderId) : null;
@@ -3489,17 +4201,17 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
         res.status(400).json({ error: "orderId wajib diisi untuk top-up kuota." });
         return;
       }
-      const orderRow = db.prepare("SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?").get(targetOrderId, user.id);
+      const orderRow = await getAuthorizedOwnedOrder(targetOrderId, user.id, user.role === "admin");
       if (!orderRow) {
         res.status(404).json({ error: "Order preset tidak ditemukan." });
         return;
       }
-      const offer = getOfferBySlug(String(orderRow.slug));
+      const offer = await getCatalogOfferBySlug(orderRow.slug) ?? getOfferBySlug(orderRow.slug);
       subtotal = BRAND_CONFIG.topUpQuotaPrice;
       items = [
         {
-          slug: String(orderRow.slug),
-          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.order_id})`,
+          slug: orderRow.slug,
+          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
           price: subtotal
         }
       ];
@@ -3533,30 +4245,22 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
       customerName: user.name,
       items
     });
-    db.prepare(
-      `INSERT INTO transactions (
-        id, code, user_id, type, target_order_id, items_json,
-        subtotal, discount, unique_code, total_paid, status,
-        provider, provider_ref, qr_string, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`
-    ).run(
-      txId,
-      txCode,
-      user.id,
+    const mapped = await createTransactionRecord({
+      id: txId,
+      code: txCode,
+      userId: user.id,
       type,
       targetOrderId,
-      JSON.stringify(items),
+      items,
       subtotal,
       discount,
       uniqueCode,
       totalPaid,
-      charge.provider,
-      charge.providerRef,
-      charge.qrString,
-      now
-    );
-    const txRow = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
-    const mapped = mapTransactionRow(txRow);
+      provider: charge.provider,
+      providerRef: charge.providerRef ?? null,
+      qrString: charge.qrString,
+      createdAt: now
+    });
     void notifyNewQrisOrder({
       txCode,
       customerEmail: user.email,
@@ -3578,57 +4282,75 @@ paymentsRouter.post("/qris", requireAuth, async (req, res) => {
     });
   }
 });
-paymentsRouter.get("/qris/:txId", requireAuth, (req, res) => {
-  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
-  if (!row) {
-    res.status(404).json({ error: "Transaksi tidak ditemukan." });
-    return;
+paymentsRouter.get("/qris/:txId", requireAuth, async (req, res) => {
+  try {
+    const tx = await getTransactionById(String(req.params.txId));
+    if (!tx || tx.userId !== req.user.id && req.user.role !== "admin") {
+      res.status(404).json({ error: "Transaksi tidak ditemukan." });
+      return;
+    }
+    const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...cleanTx } = tx;
+    const meta = getConfiguredQrisMeta();
+    res.json({
+      transaction: cleanTx,
+      merchantName: meta.merchantName,
+      nmid: meta.nmid,
+      allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memeriksa status QRIS."
+    });
   }
-  const meta = getConfiguredQrisMeta();
-  res.json({
-    transaction: mapTransactionRow(row),
-    merchantName: meta.merchantName,
-    nmid: meta.nmid,
-    allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM
-  });
 });
-paymentsRouter.post("/qris/:txId/claim-rrn", requireAuth, (req, res) => {
-  const rrn = String(req.body?.rrn ?? "").trim();
-  if (rrn.length < 6) {
-    res.status(400).json({ error: "Masukkan minimal 6 digit nomor referensi (RRN)." });
-    return;
+paymentsRouter.post("/qris/:txId/claim-rrn", requireAuth, async (req, res) => {
+  try {
+    const rrn = String(req.body?.rrn ?? "").trim();
+    if (rrn.length < 6) {
+      res.status(400).json({ error: "Masukkan minimal 6 digit nomor referensi (RRN)." });
+      return;
+    }
+    const updated = await claimTransactionRrn(String(req.params.txId), req.user.id, rrn);
+    if (!updated) {
+      res.status(404).json({ error: "Transaksi tidak ditemukan." });
+      return;
+    }
+    void notifyRrnClaim({
+      txCode: updated.code,
+      rrn,
+      customerEmail: req.user.email,
+      totalPaid: updated.totalPaid
+    });
+    const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...cleanTx } = updated;
+    res.json({ transaction: cleanTx });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal mengirim klaim RRN."
+    });
   }
-  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
-  if (!row) {
-    res.status(404).json({ error: "Transaksi tidak ditemukan." });
-    return;
-  }
-  db.prepare("UPDATE transactions SET rrn_claim = ? WHERE id = ?").run(rrn, req.params.txId);
-  const updated = db.prepare("SELECT * FROM transactions WHERE id = ?").get(req.params.txId);
-  void notifyRrnClaim({
-    txCode: String(updated.code),
-    rrn,
-    customerEmail: req.user.email,
-    totalPaid: Number(updated.total_paid)
-  });
-  res.json({ transaction: mapTransactionRow(updated) });
 });
-paymentsRouter.post("/qris/:txId/confirm-sandbox", requireAuth, (req, res) => {
+paymentsRouter.post("/qris/:txId/confirm-sandbox", requireAuth, async (req, res) => {
   if (!ALLOW_SANDBOX_CONFIRM) {
     res.status(403).json({
       error: "Konfirmasi sandbox dinonaktifkan. Gunakan verifikasi RRN atau persetujuan Admin."
     });
     return;
   }
-  const row = db.prepare("SELECT * FROM transactions WHERE id = ? AND user_id = ?").get(req.params.txId, req.user.id);
-  if (!row) {
-    res.status(404).json({ error: "Transaksi tidak ditemukan." });
-    return;
+  try {
+    const tx = await getTransactionById(String(req.params.txId));
+    if (!tx || tx.userId !== req.user.id) {
+      res.status(404).json({ error: "Transaksi tidak ditemukan." });
+      return;
+    }
+    const settled = await settleTransactionAndUnlockAsync(tx.id);
+    res.json({ transaction: settled });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal konfirmasi transaksi sandbox."
+    });
   }
-  const settled = settleTransactionAndUnlock(String(row.id));
-  res.json({ transaction: settled });
 });
-paymentsRouter.post("/webhook/midtrans", (req, res) => {
+paymentsRouter.post("/webhook/midtrans", async (req, res) => {
   const {
     order_id: orderId,
     status_code: statusCode,
@@ -3640,13 +4362,19 @@ paymentsRouter.post("/webhook/midtrans", (req, res) => {
     res.status(403).json({ error: "Invalid signature" });
     return;
   }
-  if (txStatus === "settlement" || txStatus === "capture") {
-    const row = db.prepare("SELECT id FROM transactions WHERE code = ?").get(String(orderId));
-    if (row) {
-      settleTransactionAndUnlock(String(row.id));
+  try {
+    if (txStatus === "settlement" || txStatus === "capture") {
+      const tx = await getTransactionByCode(String(orderId));
+      if (tx) {
+        await settleTransactionAndUnlockAsync(tx.id);
+      }
     }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memproses webhook Midtrans."
+    });
   }
-  res.json({ ok: true });
 });
 
 // server/routes/system.ts
@@ -3657,7 +4385,7 @@ systemRouter.get("/health", async (_req, res) => {
   const qrisMeta = getConfiguredQrisMeta();
   res.json({
     ok: true,
-    db: "sqlite",
+    db: isSupabaseConfigured() ? "supabase_postgres" : "sqlite",
     remotionAvailable: isRemotionAvailable(),
     remotionProjectDir: REMOTION_PROJECT_DIR,
     bundleReady: isBundleReady(),

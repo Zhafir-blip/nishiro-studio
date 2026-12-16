@@ -21,6 +21,7 @@ interface PresetDetailViewProps {
   slug: string;
   cart: string[];
   ownedOrders: OwnedOrder[];
+  soldCounts?: Record<string, number>;
   onNavigate: (hash: string) => void;
   onAddToCart: (slug: string) => void;
   onBuyNow: (slug: string) => void;
@@ -31,6 +32,7 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
   slug,
   cart,
   ownedOrders,
+  soldCounts,
   onNavigate,
   onAddToCart,
   onBuyNow,
@@ -175,10 +177,15 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
           <div className="module-panel p-6 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded bg-[#18191B] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
                     {offer.code}
                   </span>
+                  {!offer.comingSoon && (
+                    <span className="rounded border border-[#C6C6BE] bg-[#E2E2DA] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#585A60]">
+                      {soldCounts?.[offer.slug] ?? offer.soldCount} TERJUAL
+                    </span>
+                  )}
                   {offer.hasStickerAI && (
                     <span className="inline-flex items-center gap-1 rounded bg-[#2E6BE6] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-white">
                       <Sparkles className="h-3 w-3" />

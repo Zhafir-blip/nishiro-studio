@@ -18,7 +18,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { formatRupiah } from '../config/brand';
-import { api, type AdminOverviewResponse } from '../services/api';
+import { api, type AdminOverviewResponse, type SoldBreakdownMap } from '../services/api';
 import type { AspectRatioKey, TemplateOffer } from '../types/preset';
 
 interface AdminViewProps {
@@ -38,6 +38,7 @@ interface PresetFormState {
   durationSec: number;
   price: number;
   originalPrice: number;
+  soldCount: number;
   defaultQuota: number;
   previewVideo: string;
   posterImage: string;
@@ -60,6 +61,7 @@ const EMPTY_PRESET_FORM: PresetFormState = {
   durationSec: 20,
   price: 15000,
   originalPrice: 25000,
+  soldCount: 0,
   defaultQuota: 3,
   previewVideo: '/previews/teh-hijau-edit.mp4',
   posterImage: '/previews/teh-hijau-edit.jpg',
@@ -83,6 +85,7 @@ function offerToFormState(offer: TemplateOffer): PresetFormState {
     durationSec: offer.durationSec,
     price: offer.price,
     originalPrice: offer.originalPrice,
+    soldCount: offer.soldCount ?? 0,
     defaultQuota: offer.defaultQuota,
     previewVideo: offer.previewVideo,
     posterImage: offer.posterImage,
@@ -103,6 +106,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'presets'>('overview');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [presets, setPresets] = useState<TemplateOffer[]>([]);
+  const [soldBreakdown, setSoldBreakdown] = useState<SoldBreakdownMap>({});
   const [storageMode, setStorageMode] = useState<'supabase' | 'local'>('local');
   const [loading, setLoading] = useState(true);
   const [buildingBundle, setBuildingBundle] = useState(false);
@@ -121,6 +125,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       ]);
       setData(overviewRes);
       setPresets(presetsRes.presets);
+      if (presetsRes.soldBreakdown) setSoldBreakdown(presetsRes.soldBreakdown);
       setStorageMode(presetsRes.storageMode);
       onCatalogUpdated?.(presetsRes.presets);
     } catch (err) {
@@ -208,6 +213,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         durationSec: form.durationSec,
         price: form.price,
         originalPrice: form.originalPrice,
+        soldCount: Math.max(0, Math.round(Number(form.soldCount) || 0)),
         defaultQuota: form.defaultQuota,
         previewVideo: form.previewVideo.trim(),
         posterImage: form.posterImage.trim(),
@@ -222,7 +228,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         dualAspect: form.dualAspect,
       });
       setPresets(res.presets);
+      if (res.soldBreakdown) setSoldBreakdown(res.soldBreakdown);
       onCatalogUpdated?.(res.presets);
+      onRefreshGlobal();
       setForm(offerToFormState(res.preset));
       onShowToast(`Preset "${res.preset.name}" berhasil disimpan & tayang!`);
     } catch (err) {
@@ -237,7 +245,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       const res = await api.admin.deletePreset(offer.slug);
       setPresets(res.presets);
+      if (res.soldBreakdown) setSoldBreakdown(res.soldBreakdown);
       onCatalogUpdated?.(res.presets);
+      onRefreshGlobal();
       if (form.slug === offer.slug) {
         setForm(EMPTY_PRESET_FORM);
       }
@@ -251,7 +261,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       const res = await api.admin.restoreDefaultPresets();
       setPresets(res.presets);
+      if (res.soldBreakdown) setSoldBreakdown(res.soldBreakdown);
       onCatalogUpdated?.(res.presets);
+      onRefreshGlobal();
       onShowToast('Preset bawaan yang terhapus berhasil dipulihkan!');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Gagal memulihkan preset bawaan.');
@@ -603,7 +615,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                       <p className="font-display font-bold text-[#18191B] truncate">{item.name}</p>
                       <p className="font-mono-tech text-[11px] font-semibold text-[#007E43]">
-                        {formatRupiah(item.price)} · {item.aspectLabel}
+                        {formatRupiah(item.price)} · {item.aspectLabel} ·{' '}
+                        <span className="text-[#585A60]">
+                          {soldBreakdown[item.slug]?.total ?? item.soldCount} Terjual
+                        </span>
                       </p>
                     </div>
                   </div>
@@ -853,6 +868,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onChange={(e) => setForm((p) => ({ ...p, defaultQuota: Number(e.target.value) }))}
                     className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
                   />
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 module-well p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-mono-tech text-[10px] font-bold uppercase text-[#18191B]">
+                    Jumlah Terjual (Real-Time + Manual Admin)
+                  </label>
+                  <span className="rounded bg-[#18191B] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C9D6C5]">
+                    TAMPIL DI TOKO:{' '}
+                    {(Math.max(0, Math.round(Number(form.soldCount) || 0))) +
+                      (form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0)}{' '}
+                    TERJUAL
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={form.soldCount}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        soldCount: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-28 rounded-lg border border-[#b4b4ab] bg-white px-2.5 py-1.5 font-mono-tech text-xs font-bold focus:border-[#FF4D00] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, soldCount: 0 }))}
+                    className="keycap px-2.5 py-1.5 font-mono-tech text-[10px] font-bold"
+                  >
+                    Reset Awal ke 0
+                  </button>
+                  <span className="text-[11px] text-[#585A60]">
+                    Angka awal/manual ({Math.max(0, Math.round(Number(form.soldCount) || 0))}) +
+                    pembeli web LUNAS (
+                    <strong>+{form.slug ? soldBreakdown[form.slug]?.real ?? 0 : 0}</strong>) — naik
+                    otomatis setiap ada pembelian LUNAS.
+                  </span>
                 </div>
               </div>
 

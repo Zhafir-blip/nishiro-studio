@@ -12,7 +12,6 @@ import {
   RENDER_WEBHOOK_SECRET,
   RENDERS_STORAGE_DIR,
 } from '../config';
-import { db, mapOwnedOrderRow } from '../db';
 import { requireAuth } from '../middleware/auth';
 import { getCatalogOfferBySlug, uploadOrderMedia } from '../services/catalogStore';
 import {
@@ -21,6 +20,14 @@ import {
   listCloudRenderJobsForOrder,
   updateCloudRenderJob,
 } from '../services/cloudRenderStore';
+import {
+  adjustOwnedOrderQuota,
+  createOwnedOrder,
+  ensureUserPersisted,
+  getAuthorizedOwnedOrder,
+  type StoredOwnedOrderRecord,
+  updateOwnedOrderConfig,
+} from '../services/commerceStore';
 import { dispatchGithubActionsRender } from '../services/githubActionsWorker';
 import {
   buildRemotionProps,
@@ -38,82 +45,78 @@ const uploadMediaMemory = multer({
   limits: { fileSize: 25 * 1024 * 1024 },
 });
 
-function getAuthorizedOrder(orderId: string, userId: string, isAdmin: boolean) {
-  const row = isAdmin
-    ? db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(orderId)
-    : db
-        .prepare('SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?')
-        .get(orderId, userId);
-  return row;
-}
-
-async function getOrHydrateAdminTestOrder(
+async function resolveAuthorizedOrder(
   orderId: string,
   user: DemoUser,
   slugHint?: string
-) {
-  const existing = getAuthorizedOrder(orderId, user.id, user.role === 'admin');
+): Promise<StoredOwnedOrderRecord | null> {
+  const existing = await getAuthorizedOwnedOrder(orderId, user.id, user.role === 'admin');
   if (existing) return existing;
 
-  // On Vercel cold serverless containers, re-hydrate Admin test orders transparently
+  // Transparently hydrate Admin test orders (ORD-ADM-*) if created before Tahap 3 DB migration
   if (user.role === 'admin' && orderId.startsWith('ORD-ADM-')) {
     const slug = slugHint || 'teh-hijau-edit';
     const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
-    if (!offer) return undefined;
+    if (!offer) return null;
+    await ensureUserPersisted(user);
     const schema = getSchemaOrFallback(offer);
-    const now = new Date().toISOString();
-    try {
-      db.prepare(
-        `INSERT OR IGNORE INTO owned_orders (
-          order_id, user_id, slug, remaining_quota, total_quota,
-          purchased_at, updated_at, config_json
-        ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-      ).run(orderId, user.id, offer.slug, now, now, JSON.stringify(schema.defaults));
-    } catch {
-      // ignore race
-    }
-    return db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(orderId);
+    const created = await createOwnedOrder({
+      orderId,
+      userId: user.id,
+      slug: offer.slug,
+      remainingQuota: 10,
+      totalQuota: 10,
+      config: JSON.parse(JSON.stringify(schema.defaults)) as EditorConfigState,
+    });
+    return { ...created, userId: user.id };
   }
 
-  return undefined;
+  return null;
 }
 
 cloudRouter.get('/order/:orderId', requireAuth, async (req, res) => {
-  const row = await getOrHydrateAdminTestOrder(String(req.params.orderId), req.user!);
-  if (!row) {
-    res.status(404).json({ error: 'Order preset tidak ditemukan.' });
-    return;
+  try {
+    const row = await resolveAuthorizedOrder(String(req.params.orderId), req.user!);
+    if (!row) {
+      res.status(404).json({ error: 'Order preset tidak ditemukan.' });
+      return;
+    }
+    const { userId: _u, ...order } = row;
+    order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
+    res.json({ order });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat data order.',
+    });
   }
-  const order = mapOwnedOrderRow(row);
-  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
-  res.json({ order });
 });
 
 cloudRouter.post('/save-config', requireAuth, async (req, res) => {
-  const orderId = String(req.body?.orderId ?? '');
-  const config = req.body?.config as EditorConfigState | undefined;
-  if (!orderId || !config) {
-    res.status(400).json({ error: 'orderId dan config wajib dikirim.' });
-    return;
+  try {
+    const orderId = String(req.body?.orderId ?? '');
+    const config = req.body?.config as EditorConfigState | undefined;
+    if (!orderId || !config) {
+      res.status(400).json({ error: 'orderId dan config wajib dikirim.' });
+      return;
+    }
+
+    const row = await resolveAuthorizedOrder(orderId, req.user!);
+    if (!row) {
+      res.status(404).json({ error: 'Order preset tidak ditemukan.' });
+      return;
+    }
+
+    const updated = await updateOwnedOrderConfig(orderId, config);
+    if (!updated) {
+      res.status(404).json({ error: 'Order preset tidak ditemukan.' });
+      return;
+    }
+    res.json({ order: updated });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan editor.',
+    });
   }
-
-  const row = await getOrHydrateAdminTestOrder(orderId, req.user!);
-  if (!row) {
-    res.status(404).json({ error: 'Order preset tidak ditemukan.' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
-    JSON.stringify(config),
-    now,
-    orderId
-  );
-
-  const updated = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(orderId)!;
-  const order = mapOwnedOrderRow(updated);
-  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
-  res.json({ order });
 });
 
 cloudRouter.post('/upload-photo', requireAuth, uploadMediaMemory.single('file'), async (req, res) => {
@@ -125,7 +128,7 @@ cloudRouter.post('/upload-photo', requireAuth, uploadMediaMemory.single('file'),
       return;
     }
 
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user!);
+    const row = await resolveAuthorizedOrder(orderId, req.user!);
     if (!row) {
       res.status(404).json({ error: 'Order preset tidak ditemukan.' });
       return;
@@ -157,7 +160,7 @@ cloudRouter.post('/save-sticker-mask', requireAuth, async (req, res) => {
       return;
     }
 
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user!);
+    const row = await resolveAuthorizedOrder(orderId, req.user!);
     if (!row) {
       res.status(404).json({ error: 'Order preset tidak ditemukan.' });
       return;
@@ -188,7 +191,7 @@ cloudRouter.post('/upload-audio', requireAuth, uploadMediaMemory.single('file'),
       return;
     }
 
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user!);
+    const row = await resolveAuthorizedOrder(orderId, req.user!);
     if (!row) {
       res.status(404).json({ error: 'Order preset tidak ditemukan.' });
       return;
@@ -220,7 +223,7 @@ cloudRouter.post('/preview-still', requireAuth, async (req, res) => {
     const timeSec = Number(req.body?.timeSec ?? 0);
     const config = req.body?.config as EditorConfigState | undefined;
 
-    const row = getAuthorizedOrder(orderId, req.user!.id, req.user!.role === 'admin');
+    const row = await resolveAuthorizedOrder(orderId, req.user!, slug);
     if (!row || !config) {
       res.status(404).json({ error: 'Order atau config tidak ditemukan.' });
       return;
@@ -242,13 +245,13 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
     const testClip = Boolean(req.body?.testClip);
     const config = req.body?.config as EditorConfigState | undefined;
 
-    const row = await getOrHydrateAdminTestOrder(orderId, req.user!, slug);
+    const row = await resolveAuthorizedOrder(orderId, req.user!, slug);
     if (!row) {
       res.status(404).json({ error: 'Order preset tidak ditemukan.' });
       return;
     }
 
-    if (Number(row.remaining_quota) <= 0) {
+    if (row.remainingQuota <= 0) {
       res.status(402).json({ error: 'Kuota render habis. Silakan top-up +5 kuota.' });
       return;
     }
@@ -260,12 +263,8 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
       return;
     }
 
-    const activeConfig = config ?? (JSON.parse(String(row.config_json)) as EditorConfigState);
-    db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
-      JSON.stringify(activeConfig),
-      new Date().toISOString(),
-      orderId
-    );
+    const activeConfig = config ?? row.config;
+    await updateOwnedOrderConfig(orderId, activeConfig);
 
     const chosenPreset =
       schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ??
@@ -289,7 +288,7 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
     const createdJob = await createCloudRenderJob({
       id: jobId,
       orderId,
-      userId: String(row.user_id),
+      userId: row.userId,
       slug,
       presetName: offer.name,
       engine,
@@ -443,15 +442,7 @@ cloudRouter.post('/webhook/render-complete', async (req, res) => {
   });
 
   if (!wasCompleted) {
-    try {
-      db.prepare(
-        `UPDATE owned_orders
-         SET remaining_quota = MAX(0, remaining_quota - 1), updated_at = ?
-         WHERE order_id = ?`
-      ).run(new Date().toISOString(), job.orderId);
-    } catch {
-      // ignore if order is on another serverless instance
-    }
+    await adjustOwnedOrderQuota(job.orderId, -1, 0);
   }
 
   res.json({ ok: true, status: 'completed' });

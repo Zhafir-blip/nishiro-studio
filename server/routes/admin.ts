@@ -3,6 +3,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { getOfferBySlug } from '../../src/data/catalog';
 import { getSchemaOrFallback } from '../../src/data/schemas';
+import type { EditorConfigState } from '../../src/types/preset';
 import {
   GOOGLE_CLIENT_ID,
   PAYMENT_PROVIDER,
@@ -11,7 +12,6 @@ import {
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID,
 } from '../config';
-import { db, mapOwnedOrderRow, mapRenderJobRow, mapTransactionRow, settleTransactionAndUnlock } from '../db';
 import { requireAdmin } from '../middleware/auth';
 import {
   createSignedPresetUpload,
@@ -24,6 +24,22 @@ import {
   uploadPresetMedia,
   upsertCatalogPreset,
 } from '../services/catalogStore';
+import {
+  countCompletedCloudRenderJobs,
+  listRecentCloudRenderJobs,
+} from '../services/cloudRenderStore';
+import {
+  adjustOwnedOrderQuota,
+  computeRealtimeSoldStats,
+  createOwnedOrder,
+  ensureUserPersisted,
+  getOwnedOrderByUserAndSlug,
+  getRevenueAndPaidStats,
+  listAllUsers,
+  listRecentOwnedOrders,
+  listRecentTransactions,
+  settleTransactionAndUnlockAsync,
+} from '../services/commerceStore';
 import { getConfiguredQrisMeta } from '../services/paymentGateway';
 import {
   checkFfmpegAvailable,
@@ -38,119 +54,114 @@ export const adminRouter = Router();
 adminRouter.use(requireAdmin);
 
 adminRouter.get('/overview', async (_req, res) => {
-  const txRows = db
-    .prepare(
-      `SELECT t.*, u.name AS user_name, u.email AS user_email
-       FROM transactions t
-       JOIN users u ON u.id = t.user_id
-       ORDER BY t.created_at DESC
-       LIMIT 40`
-    )
-    .all();
-
-  const orderRows = db
-    .prepare(
-      `SELECT o.*, u.name AS user_name, u.email AS user_email
-       FROM owned_orders o
-       JOIN users u ON u.id = o.user_id
-       ORDER BY o.updated_at DESC
-       LIMIT 40`
-    )
-    .all();
-
-  const jobRows = db
-    .prepare(
-      `SELECT j.*, u.email AS user_email
-       FROM render_jobs j
-       JOIN users u ON u.id = j.user_id
-       ORDER BY j.created_at DESC
-       LIMIT 30`
-    )
-    .all();
-
-  const statsRow = db
-    .prepare(
-      `SELECT
-        COALESCE(SUM(CASE WHEN status = 'LUNAS' THEN total_paid ELSE 0 END), 0) AS total_revenue,
-        COUNT(CASE WHEN status = 'LUNAS' THEN 1 END) AS paid_count
-       FROM transactions`
-    )
-    .get();
-
-  const userCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get();
-  const completedRendersRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`)
-    .get();
-
-  const ffmpegAvailable = await checkFfmpegAvailable();
-  const qrisMeta = getConfiguredQrisMeta();
-
-  res.json({
-    kpis: {
-      totalRevenue: Number(statsRow?.total_revenue ?? 0),
-      paidTransactions: Number(statsRow?.paid_count ?? 0),
-      totalUsers: Number(userCountRow?.cnt ?? 0),
-      totalOwnedOrders: orderRows.length,
-      completedRenders: Number(completedRendersRow?.cnt ?? 0),
-    },
-    health: {
-      ok: true,
-      db: 'sqlite',
-      remotionAvailable: isRemotionAvailable(),
-      remotionProjectDir: REMOTION_PROJECT_DIR,
-      bundleReady: isBundleReady(),
+  try {
+    const [
+      users,
+      recentTxs,
+      recentOrders,
+      recentJobs,
+      revenueStats,
+      completedRenders,
       ffmpegAvailable,
-      paymentProvider: PAYMENT_PROVIDER,
-      qrisMerchantName: qrisMeta.merchantName,
-      qrisNmid: qrisMeta.nmid,
-      renderEngine: RENDER_ENGINE,
-      telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
-      googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
-      supabaseConfigured: isSupabaseConfigured(),
-      activeRenderJobId: getActiveRenderJobId(),
-    },
-    transactions: txRows.map((row) => ({
-      ...mapTransactionRow(row),
-      userName: String(row.user_name),
-      userEmail: String(row.user_email),
-    })),
-    ownedOrders: orderRows.map((row) => ({
-      ...mapOwnedOrderRow(row),
-      userName: String(row.user_name),
-      userEmail: String(row.user_email),
-    })),
-    renderJobs: jobRows.map((row) => ({
-      ...mapRenderJobRow(row),
-      userEmail: String(row.user_email),
-    })),
-  });
+    ] = await Promise.all([
+      listAllUsers(),
+      listRecentTransactions(50),
+      listRecentOwnedOrders(50),
+      listRecentCloudRenderJobs(30),
+      getRevenueAndPaidStats(),
+      countCompletedCloudRenderJobs(),
+      checkFfmpegAvailable(),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const qrisMeta = getConfiguredQrisMeta();
+
+    res.json({
+      kpis: {
+        totalRevenue: revenueStats.totalRevenue,
+        paidTransactions: revenueStats.paidTransactions,
+        totalUsers: users.length,
+        totalOwnedOrders: recentOrders.length,
+        completedRenders,
+      },
+      health: {
+        ok: true,
+        db: isSupabaseConfigured() ? 'supabase_postgres' : 'sqlite',
+        remotionAvailable: isRemotionAvailable(),
+        remotionProjectDir: REMOTION_PROJECT_DIR,
+        bundleReady: isBundleReady(),
+        ffmpegAvailable,
+        paymentProvider: PAYMENT_PROVIDER,
+        qrisMerchantName: qrisMeta.merchantName,
+        qrisNmid: qrisMeta.nmid,
+        renderEngine: RENDER_ENGINE,
+        telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+        googleAuthConfigured: Boolean(GOOGLE_CLIENT_ID),
+        supabaseConfigured: isSupabaseConfigured(),
+        activeRenderJobId: getActiveRenderJobId(),
+      },
+      transactions: recentTxs.map((tx) => {
+        const u = userMap.get(tx.userId);
+        const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...clean } = tx;
+        return {
+          ...clean,
+          userName: u?.name || 'Pengguna',
+          userEmail: u?.email || tx.userId,
+        };
+      }),
+      ownedOrders: recentOrders.map((ord) => {
+        const u = userMap.get(ord.userId);
+        const { userId: _u, ...clean } = ord;
+        return {
+          ...clean,
+          userName: u?.name || 'Pengguna',
+          userEmail: u?.email || ord.userId,
+        };
+      }),
+      renderJobs: recentJobs.map((job) => {
+        const u = userMap.get(job.userId);
+        return {
+          ...job,
+          userEmail: u?.email || job.userId,
+        };
+      }),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat ringkasan Admin.',
+    });
+  }
 });
 
-adminRouter.post('/transactions/:txId/approve', (req, res) => {
-  const settled = settleTransactionAndUnlock(req.params.txId);
-  if (!settled) {
-    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
-    return;
+adminRouter.post('/transactions/:txId/approve', async (req, res) => {
+  try {
+    const settled = await settleTransactionAndUnlockAsync(String(req.params.txId));
+    if (!settled) {
+      res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+      return;
+    }
+    res.json({ transaction: settled });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menyetujui transaksi.',
+    });
   }
-  res.json({ transaction: settled });
 });
 
-adminRouter.post('/orders/:orderId/grant-quota', (req, res) => {
-  const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
-  const row = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(req.params.orderId);
-  if (!row) {
-    res.status(404).json({ error: 'Order tidak ditemukan.' });
-    return;
+adminRouter.post('/orders/:orderId/grant-quota', async (req, res) => {
+  try {
+    const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
+    const updated = await adjustOwnedOrderQuota(String(req.params.orderId), amount, amount);
+    if (!updated) {
+      res.status(404).json({ error: 'Order tidak ditemukan.' });
+      return;
+    }
+    res.json({ order: updated });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal menambah kuota order.',
+    });
   }
-
-  db.prepare(
-    `UPDATE owned_orders
-     SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
-     WHERE order_id = ?`
-  ).run(amount, amount, new Date().toISOString(), req.params.orderId);
-
-  const updated = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(req.params.orderId)!;
-  res.json({ order: mapOwnedOrderRow(updated) });
 });
 
 adminRouter.post('/remotion/prebuild-bundle', async (req, res) => {
@@ -172,9 +183,11 @@ const uploadPresetMemory = multer({
 
 adminRouter.get('/presets', async (_req, res) => {
   try {
-    const presets = await listCatalog();
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
     res.json({
       presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown,
       storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
     });
   } catch (err) {
@@ -194,8 +207,13 @@ adminRouter.post('/presets', async (req, res) => {
     }
     const normalized = normalizePresetPayload({ ...req.body, name, price });
     const saved = await upsertCatalogPreset(normalized);
-    const presets = await listCatalog();
-    res.json({ preset: saved, presets });
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
+    res.json({
+      preset: saved,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown,
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal menyimpan preset.',
@@ -206,8 +224,13 @@ adminRouter.post('/presets', async (req, res) => {
 adminRouter.delete('/presets/:slug', async (req, res) => {
   try {
     await deleteCatalogPreset(String(req.params.slug));
-    const presets = await listCatalog();
-    res.json({ ok: true, presets });
+    const [presets, soldStats] = await Promise.all([listCatalog(), computeRealtimeSoldStats()]);
+    res.json({
+      ok: true,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown,
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal menghapus preset.',
@@ -218,7 +241,13 @@ adminRouter.delete('/presets/:slug', async (req, res) => {
 adminRouter.post('/presets/restore-defaults', async (_req, res) => {
   try {
     const presets = await restoreBuiltInPresets();
-    res.json({ ok: true, presets });
+    const soldStats = await computeRealtimeSoldStats();
+    res.json({
+      ok: true,
+      presets,
+      soldCounts: soldStats.soldCounts,
+      soldBreakdown: soldStats.breakdown,
+    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal memulihkan preset bawaan.',
@@ -253,36 +282,32 @@ adminRouter.post('/test-unlock', async (req, res) => {
       return;
     }
 
-    const userId = req.user!.id;
-    const now = new Date().toISOString();
-    const existing = db
-      .prepare('SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?')
-      .get(userId, slug);
+    const user = req.user!;
+    await ensureUserPersisted(user);
 
+    const existing = await getOwnedOrderByUserAndSlug(user.id, offer.slug);
     if (existing) {
-      if (Number(existing.remaining_quota) <= 0) {
-        db.prepare(
-          `UPDATE owned_orders SET remaining_quota = 10, total_quota = MAX(total_quota, 10), updated_at = ? WHERE order_id = ?`
-        ).run(now, String(existing.order_id));
+      if (existing.remainingQuota <= 0) {
+        const refilled = await adjustOwnedOrderQuota(existing.orderId, 10, 10);
+        res.json({ order: refilled ?? existing });
+        return;
       }
-      const refreshed = db
-        .prepare('SELECT * FROM owned_orders WHERE order_id = ?')
-        .get(String(existing.order_id))!;
-      res.json({ order: mapOwnedOrderRow(refreshed) });
+      const { userId: _u, ...clean } = existing;
+      res.json({ order: clean });
       return;
     }
 
     const schema = getSchemaOrFallback(offer);
     const orderId = `ORD-ADM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    db.prepare(
-      `INSERT INTO owned_orders (
-        order_id, user_id, slug, remaining_quota, total_quota,
-        purchased_at, updated_at, config_json
-      ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-    ).run(orderId, userId, slug, now, now, JSON.stringify(schema.defaults));
-
-    const created = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(orderId)!;
-    res.json({ order: mapOwnedOrderRow(created) });
+    const created = await createOwnedOrder({
+      orderId,
+      userId: user.id,
+      slug: offer.slug,
+      remainingQuota: 10,
+      totalQuota: 10,
+      config: JSON.parse(JSON.stringify(schema.defaults)) as EditorConfigState,
+    });
+    res.json({ order: created });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Gagal membuka akses tes Admin.',

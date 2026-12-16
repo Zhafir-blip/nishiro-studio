@@ -23,7 +23,7 @@ systemRouter.get('/health', async (_req, res) => {
   const qrisMeta = getConfiguredQrisMeta();
   res.json({
     ok: true,
-    db: 'sqlite',
+    db: isSupabaseConfigured() ? 'supabase_postgres' : 'sqlite',
     remotionAvailable: isRemotionAvailable(),
     remotionProjectDir: REMOTION_PROJECT_DIR,
     bundleReady: isBundleReady(),

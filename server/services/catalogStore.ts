@@ -173,7 +173,10 @@ export function normalizePresetPayload(
     price,
     originalPrice,
     discountPercent,
-    soldCount: Math.max(0, Math.round(Number(input.soldCount ?? builtIn?.soldCount ?? 0))),
+    soldCount:
+      input.soldCount !== undefined && input.soldCount !== null && Number.isFinite(Number(input.soldCount))
+        ? Math.max(0, Math.round(Number(input.soldCount)))
+        : builtIn?.soldCount ?? 0,
     defaultQuota: Math.max(1, Math.min(20, Math.round(Number(input.defaultQuota ?? builtIn?.defaultQuota ?? 3)))),
     previewVideo: String(
       input.previewVideo || builtIn?.previewVideo || '/previews/teh-hijau-edit.mp4'

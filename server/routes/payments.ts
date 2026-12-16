@@ -1,21 +1,22 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { BRAND_CONFIG } from '../../src/config/brand';
-import { getOfferBySlug, TEMPLATE_CATALOG } from '../../src/data/catalog';
-import { getSchemaBySlug, getSchemaOrFallback } from '../../src/data/schemas';
+import { getOfferBySlug } from '../../src/data/catalog';
 import { ALLOW_SANDBOX_CONFIRM } from '../config';
-import {
-  db,
-  mapOwnedOrderRow,
-  mapTransactionRow,
-  settleTransactionAndUnlock,
-} from '../db';
 import { requireAuth } from '../middleware/auth';
 import { getCatalogOfferBySlug } from '../services/catalogStore';
 import {
-  listCloudRenderJobsForOrder,
-  listCloudRenderJobsForUser,
-} from '../services/cloudRenderStore';
+  claimTransactionRrn,
+  computeRealtimeSoldStats,
+  createTransactionRecord,
+  ensureUserPersisted,
+  getAuthorizedOwnedOrder,
+  getTransactionByCode,
+  getTransactionById,
+  listOwnedOrdersForUser,
+  listTransactionsForUser,
+  settleTransactionAndUnlockAsync,
+} from '../services/commerceStore';
 import { notifyNewQrisOrder, notifyRrnClaim } from '../services/notifier';
 import {
   createQrisCharge,
@@ -25,101 +26,38 @@ import {
 
 export const paymentsRouter = Router();
 
-paymentsRouter.get('/stats', (_req, res) => {
-  const counts: Record<string, number> = {};
-  for (const item of TEMPLATE_CATALOG) {
-    counts[item.slug] = item.soldCount;
+paymentsRouter.get('/stats', async (_req, res) => {
+  try {
+    const stats = await computeRealtimeSoldStats();
+    res.json(stats);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat statistik penjualan.',
+    });
   }
-
-  const paidRows = db
-    .prepare(`SELECT items_json FROM transactions WHERE status = 'LUNAS' AND type = 'preset'`)
-    .all();
-
-  for (const row of paidRows) {
-    try {
-      const items = JSON.parse(String(row.items_json)) as { slug: string }[];
-      for (const item of items) {
-        if (typeof counts[item.slug] === 'number') {
-          counts[item.slug] += 1;
-        }
-      }
-    } catch {
-      // ignore malformed JSON
-    }
-  }
-
-  res.json({ soldCounts: counts });
 });
 
 paymentsRouter.get('/orders', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const orderRows = db
-    .prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`)
-    .all(userId);
-  const txRows = db
-    .prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`)
-    .all(userId);
-
-  const ownedOrders = await Promise.all(
-    orderRows.map(async (row) => {
-      const mapped = mapOwnedOrderRow(row);
-      const cloudJobs = await listCloudRenderJobsForOrder(mapped.orderId);
-      if (cloudJobs.length > 0) {
-        mapped.renderHistory = cloudJobs;
-      }
-      return mapped;
-    })
-  );
-
-  // On cold serverless containers, restore Admin test orders that already have cloud renders in Supabase
-  if (req.user!.role === 'admin') {
-    const existingIds = new Set(ownedOrders.map((o) => o.orderId));
-    const userCloudJobs = await listCloudRenderJobsForUser(userId);
-    const missingAdminOrders = new Map<string, typeof userCloudJobs>();
-    for (const job of userCloudJobs) {
-      if (job.orderId.startsWith('ORD-ADM-') && !existingIds.has(job.orderId)) {
-        const list = missingAdminOrders.get(job.orderId) ?? [];
-        list.push(job);
-        missingAdminOrders.set(job.orderId, list);
-      }
-    }
-    for (const [orderId, jobs] of missingAdminOrders.entries()) {
-      const slug = jobs[0].slug;
-      const now = jobs[0].createdAt || new Date().toISOString();
-      const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
-      const schema = offer ? getSchemaOrFallback(offer) : getSchemaBySlug(slug);
-      const defaultConfig = schema?.defaults ?? getSchemaBySlug('teh-hijau-edit')!.defaults;
-      try {
-        db.prepare(
-          `INSERT OR IGNORE INTO owned_orders (
-            order_id, user_id, slug, remaining_quota, total_quota, config_json, purchased_at, updated_at
-          ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
-        ).run(orderId, userId, slug, JSON.stringify(defaultConfig), now, now);
-      } catch {
-        // ignore
-      }
-      ownedOrders.push({
-        orderId,
-        slug,
-        remainingQuota: 10,
-        totalQuota: 10,
-        purchasedAt: now,
-        updatedAt: now,
-        config: defaultConfig,
-        renderHistory: jobs,
-      });
-    }
+  try {
+    const user = req.user!;
+    await ensureUserPersisted(user);
+    const [ownedOrders, transactions] = await Promise.all([
+      listOwnedOrdersForUser(user.id),
+      listTransactionsForUser(user.id),
+    ]);
+    res.json({ ownedOrders, transactions });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan.',
+    });
   }
-
-  res.json({
-    ownedOrders,
-    transactions: txRows.map(mapTransactionRow),
-  });
 });
 
 paymentsRouter.post('/qris', requireAuth, async (req, res) => {
   try {
     const user = req.user!;
+    await ensureUserPersisted(user);
+
     const type = req.body?.type === 'quota' ? 'quota' : 'preset';
     const promoCode = String(req.body?.promoCode ?? '').trim().toUpperCase();
     const targetOrderId = req.body?.orderId ? String(req.body.orderId) : null;
@@ -133,19 +71,17 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
         res.status(400).json({ error: 'orderId wajib diisi untuk top-up kuota.' });
         return;
       }
-      const orderRow = db
-        .prepare('SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?')
-        .get(targetOrderId, user.id);
+      const orderRow = await getAuthorizedOwnedOrder(targetOrderId, user.id, user.role === 'admin');
       if (!orderRow) {
         res.status(404).json({ error: 'Order preset tidak ditemukan.' });
         return;
       }
-      const offer = getOfferBySlug(String(orderRow.slug));
+      const offer = (await getCatalogOfferBySlug(orderRow.slug)) ?? getOfferBySlug(orderRow.slug);
       subtotal = BRAND_CONFIG.topUpQuotaPrice;
       items = [
         {
-          slug: String(orderRow.slug),
-          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.order_id})`,
+          slug: orderRow.slug,
+          name: `+${BRAND_CONFIG.topUpQuotaAmount} Kuota Render (${offer?.name ?? orderRow.orderId})`,
           price: subtotal,
         },
       ];
@@ -182,31 +118,22 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
       items,
     });
 
-    db.prepare(
-      `INSERT INTO transactions (
-        id, code, user_id, type, target_order_id, items_json,
-        subtotal, discount, unique_code, total_paid, status,
-        provider, provider_ref, qr_string, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`
-    ).run(
-      txId,
-      txCode,
-      user.id,
+    const mapped = await createTransactionRecord({
+      id: txId,
+      code: txCode,
+      userId: user.id,
       type,
       targetOrderId,
-      JSON.stringify(items),
+      items,
       subtotal,
       discount,
       uniqueCode,
       totalPaid,
-      charge.provider,
-      charge.providerRef,
-      charge.qrString,
-      now
-    );
-
-    const txRow = db.prepare('SELECT * FROM transactions WHERE id = ?').get(txId)!;
-    const mapped = mapTransactionRow(txRow);
+      provider: charge.provider,
+      providerRef: charge.providerRef ?? null,
+      qrString: charge.qrString,
+      createdAt: now,
+    });
 
     void notifyNewQrisOrder({
       txCode,
@@ -231,69 +158,81 @@ paymentsRouter.post('/qris', requireAuth, async (req, res) => {
   }
 });
 
-paymentsRouter.get('/qris/:txId', requireAuth, (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ?')
-    .get(req.params.txId, req.user!.id);
-  if (!row) {
-    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
-    return;
+paymentsRouter.get('/qris/:txId', requireAuth, async (req, res) => {
+  try {
+    const tx = await getTransactionById(String(req.params.txId));
+    if (!tx || (tx.userId !== req.user!.id && req.user!.role !== 'admin')) {
+      res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+      return;
+    }
+    const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...cleanTx } = tx;
+    const meta = getConfiguredQrisMeta();
+    res.json({
+      transaction: cleanTx,
+      merchantName: meta.merchantName,
+      nmid: meta.nmid,
+      allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memeriksa status QRIS.',
+    });
   }
-  const meta = getConfiguredQrisMeta();
-  res.json({
-    transaction: mapTransactionRow(row),
-    merchantName: meta.merchantName,
-    nmid: meta.nmid,
-    allowSandboxConfirm: ALLOW_SANDBOX_CONFIRM,
-  });
 });
 
-paymentsRouter.post('/qris/:txId/claim-rrn', requireAuth, (req, res) => {
-  const rrn = String(req.body?.rrn ?? '').trim();
-  if (rrn.length < 6) {
-    res.status(400).json({ error: 'Masukkan minimal 6 digit nomor referensi (RRN).' });
-    return;
-  }
-  const row = db
-    .prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ?')
-    .get(req.params.txId, req.user!.id);
-  if (!row) {
-    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
-    return;
-  }
-  db.prepare('UPDATE transactions SET rrn_claim = ? WHERE id = ?').run(rrn, req.params.txId);
-  const updated = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.txId)!;
+paymentsRouter.post('/qris/:txId/claim-rrn', requireAuth, async (req, res) => {
+  try {
+    const rrn = String(req.body?.rrn ?? '').trim();
+    if (rrn.length < 6) {
+      res.status(400).json({ error: 'Masukkan minimal 6 digit nomor referensi (RRN).' });
+      return;
+    }
+    const updated = await claimTransactionRrn(String(req.params.txId), req.user!.id, rrn);
+    if (!updated) {
+      res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+      return;
+    }
 
-  void notifyRrnClaim({
-    txCode: String(updated.code),
-    rrn,
-    customerEmail: req.user!.email,
-    totalPaid: Number(updated.total_paid),
-  });
+    void notifyRrnClaim({
+      txCode: updated.code,
+      rrn,
+      customerEmail: req.user!.email,
+      totalPaid: updated.totalPaid,
+    });
 
-  res.json({ transaction: mapTransactionRow(updated) });
+    const { userId: _u, targetOrderId: _t, providerRef: _p, paidAt: _pa, ...cleanTx } = updated;
+    res.json({ transaction: cleanTx });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal mengirim klaim RRN.',
+    });
+  }
 });
 
-paymentsRouter.post('/qris/:txId/confirm-sandbox', requireAuth, (req, res) => {
+paymentsRouter.post('/qris/:txId/confirm-sandbox', requireAuth, async (req, res) => {
   if (!ALLOW_SANDBOX_CONFIRM) {
     res.status(403).json({
       error: 'Konfirmasi sandbox dinonaktifkan. Gunakan verifikasi RRN atau persetujuan Admin.',
     });
     return;
   }
-  const row = db
-    .prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ?')
-    .get(req.params.txId, req.user!.id);
-  if (!row) {
-    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
-    return;
-  }
+  try {
+    const tx = await getTransactionById(String(req.params.txId));
+    if (!tx || tx.userId !== req.user!.id) {
+      res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+      return;
+    }
 
-  const settled = settleTransactionAndUnlock(String(row.id));
-  res.json({ transaction: settled });
+    const settled = await settleTransactionAndUnlockAsync(tx.id);
+    res.json({ transaction: settled });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal konfirmasi transaksi sandbox.',
+    });
+  }
 });
 
-paymentsRouter.post('/webhook/midtrans', (req, res) => {
+paymentsRouter.post('/webhook/midtrans', async (req, res) => {
   const {
     order_id: orderId,
     status_code: statusCode,
@@ -307,11 +246,17 @@ paymentsRouter.post('/webhook/midtrans', (req, res) => {
     return;
   }
 
-  if (txStatus === 'settlement' || txStatus === 'capture') {
-    const row = db.prepare('SELECT id FROM transactions WHERE code = ?').get(String(orderId));
-    if (row) {
-      settleTransactionAndUnlock(String(row.id));
+  try {
+    if (txStatus === 'settlement' || txStatus === 'capture') {
+      const tx = await getTransactionByCode(String(orderId));
+      if (tx) {
+        await settleTransactionAndUnlockAsync(tx.id);
+      }
     }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memproses webhook Midtrans.',
+    });
   }
-  res.json({ ok: true });
 });

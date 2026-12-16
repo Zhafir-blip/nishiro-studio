@@ -114,7 +114,7 @@ export function App() {
     }
   }, []);
 
-  // Initial hydration from SQLite backend
+  // Initial hydration from backend + real-time sold count polling
   useEffect(() => {
     void refreshStatsAndHealth();
     api.auth
@@ -126,7 +126,28 @@ export function App() {
         }
       })
       .catch(() => {});
+
+    const pollStats = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        api.payments
+          .stats()
+          .then((st) => setSoldCounts(st.soldCounts))
+          .catch(() => {});
+      }
+    }, 25000);
+
+    return () => window.clearInterval(pollStats);
   }, [refreshStatsAndHealth, refreshUserOrders]);
+
+  // Refresh real-time sold counts when browsing storefront views
+  useEffect(() => {
+    if (hash === '#studio' || hash.startsWith('#katalog') || hash.startsWith('#video/')) {
+      api.payments
+        .stats()
+        .then((st) => setSoldCounts(st.soldCounts))
+        .catch(() => {});
+    }
+  }, [hash]);
 
   const navigate = (nextHash: string) => {
     const target = normalizeHash(nextHash);
@@ -312,6 +333,7 @@ export function App() {
           slug={detailMatch[1]}
           cart={cart}
           ownedOrders={ownedOrders}
+          soldCounts={soldCounts}
           onNavigate={navigate}
           onAddToCart={handleAddToCart}
           onBuyNow={(s) => openPresetQrisCheckout([s])}
@@ -319,7 +341,7 @@ export function App() {
       );
     }
 
-    return <LandingView catalog={catalog} onNavigate={navigate} />;
+    return <LandingView catalog={catalog} soldCounts={soldCounts} onNavigate={navigate} />;
   };
 
   return (

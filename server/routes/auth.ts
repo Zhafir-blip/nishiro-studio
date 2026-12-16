@@ -1,14 +1,12 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import { ADMIN_EMAILS, ALLOW_DEMO_LOGIN, GOOGLE_CLIENT_ID } from '../config';
-import {
-  db,
-  hashPassword,
-  makeInitials,
-  mapUserRow,
-  verifyPassword,
-} from '../db';
+import { db, mapUserRow, verifyPassword } from '../db';
 import { SESSION_COOKIE_NAME } from '../middleware/auth';
+import {
+  findUserByEmail,
+  registerPasswordUser,
+  upsertGoogleUser,
+} from '../services/commerceStore';
 import { signSessionCookie } from '../services/sessionToken';
 
 export const authRouter = Router();
@@ -97,42 +95,19 @@ authRouter.post('/google', async (req, res) => {
   const avatarUrl = payload.picture ? String(payload.picture) : null;
   const isAdmin = ADMIN_EMAILS.has(email);
 
-  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  let userId: string;
-
-  if (existing) {
-    userId = String(existing.id);
-    const nextRole = isAdmin ? 'admin' : String(existing.role || 'user');
-    db.prepare(
-      `UPDATE users SET name = ?, avatar_url = ?, role = ?, avatar_initials = ? WHERE id = ?`
-    ).run(displayName, avatarUrl, nextRole, makeInitials(displayName), userId);
-  } else {
-    userId = `usr_${crypto.randomBytes(6).toString('hex')}`;
-    const randomPw = crypto.randomBytes(32).toString('hex');
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, avatar_url, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      userId,
-      displayName,
-      email,
-      hashPassword(randomPw),
-      isAdmin ? 'admin' : 'user',
-      makeInitials(displayName),
-      avatarUrl,
-      now
-    );
+  try {
+    const user = await upsertGoogleUser({ email, displayName, avatarUrl, isAdmin });
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memproses login Google.',
+    });
   }
-
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId)!;
-  const user = mapUserRow(userRow);
-  const token = signSessionCookie(user);
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
 
-authRouter.post('/register', (req, res) => {
+authRouter.post('/register', async (req, res) => {
   const name = String(req.body?.name ?? '').trim();
   const email = String(req.body?.email ?? '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
@@ -150,30 +125,25 @@ authRouter.post('/register', (req, res) => {
     return;
   }
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-  if (existing) {
-    res.status(409).json({ error: 'Email sudah terdaftar. Silakan masuk.' });
-    return;
+  try {
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      res.status(409).json({ error: 'Email sudah terdaftar. Silakan masuk.' });
+      return;
+    }
+
+    const user = await registerPasswordUser({ name, email, password });
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal mendaftarkan akun.',
+    });
   }
-
-  const id = `usr_${crypto.randomBytes(6).toString('hex')}`;
-  const initials = makeInitials(name);
-  const now = new Date().toISOString();
-
-  db.prepare(
-    `INSERT INTO users (id, name, email, password_hash, role, avatar_initials, created_at)
-     VALUES (?, ?, ?, ?, 'user', ?, ?)`
-  ).run(id, name, email, hashPassword(password), initials, now);
-
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id)!;
-  const user = mapUserRow(userRow);
-  const token = signSessionCookie(user);
-
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
 
-authRouter.post('/login', (req, res) => {
+authRouter.post('/login', async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
 
@@ -182,19 +152,25 @@ authRouter.post('/login', (req, res) => {
     return;
   }
 
-  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!userRow || !verifyPassword(password, String(userRow.password_hash))) {
-    res.status(401).json({ error: 'Email atau password salah.' });
-    return;
-  }
+  try {
+    const found = await findUserByEmail(email);
+    if (!found || !verifyPassword(password, found.passwordHash)) {
+      res.status(401).json({ error: 'Email atau password salah.' });
+      return;
+    }
 
-  const user = mapUserRow(userRow);
-  if (ADMIN_EMAILS.has(email)) {
-    user.role = 'admin';
+    const { passwordHash: _p, createdAt: _c, ...user } = found;
+    if (ADMIN_EMAILS.has(email)) {
+      user.role = 'admin';
+    }
+    const token = signSessionCookie(user);
+    res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
+    res.json({ user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal masuk ke akun.',
+    });
   }
-  const token = signSessionCookie(user);
-  res.cookie(SESSION_COOKIE_NAME, token, COOKIE_OPTIONS);
-  res.json({ user });
 });
 
 authRouter.post('/demo', (req, res) => {
