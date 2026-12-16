@@ -30,6 +30,7 @@ import {
   HeartPadlockBadge,
   MatchaCupAndMagnifier,
   PolaroidCard,
+  resolveMediaSrc,
   RetroDigicamFrame,
   SparkleStar,
   SunburstBg,
@@ -58,6 +59,7 @@ export const tehHijauSchema = z.object({
   matchaColor: z.string(),
   creamBg: z.string(),
   stampColor: z.string(),
+  audioUrl: z.string().optional(),
 });
 
 export type TehHijauProps = z.infer<typeof tehHijauSchema>;
@@ -1242,12 +1244,14 @@ export const TehHijauEdit: React.FC<TehHijauProps> = ({
   matchaColor,
   creamBg,
   stampColor,
+  audioUrl,
 }) => {
   const { width, height } = useVideoConfig();
+  const resolvedAudio = audioUrl ? resolveMediaSrc(audioUrl) : staticFile('audio/teh-hijau-20s.mp3');
 
   return (
     <AbsoluteFill style={{ backgroundColor: creamBg }}>
-      <Audio src={staticFile('audio/teh-hijau-20s.mp3')} />
+      <Audio src={resolvedAudio} />
 
       <TransitionSeries>
         {/* 1. Sedang Kucari */}

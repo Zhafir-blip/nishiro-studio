@@ -256,20 +256,25 @@ export function createSessionForUser(userId: string): string {
 
 export function mapRenderJobRow(row: Record<string, unknown>): RenderJobRecord {
   const id = String(row.id);
+  const slug = String(row.slug);
   const status = String(row.status) as RenderJobRecord['status'];
   const outputFile = row.output_file ? String(row.output_file) : '';
   const isExternalUrl = /^https?:\/\//i.test(outputFile);
+  const externalDownloadUrl =
+    isExternalUrl && outputFile.includes('/storage/v1/object/')
+      ? `${outputFile}${outputFile.includes('?') ? '&' : '?'}download=${encodeURIComponent(`${slug}-${id}.mp4`)}`
+      : outputFile;
   return {
     id,
     orderId: String(row.order_id),
-    slug: String(row.slug),
+    slug,
     presetName: String(row.preset_name),
     engine: String(row.engine),
     resolution: String(row.resolution),
     fpsLabel: String(row.fps_label),
     createdAt: String(row.created_at),
     expiresAt: row.expires_at ? String(row.expires_at) : String(row.created_at),
-    downloadUrl: outputFile ? (isExternalUrl ? outputFile : `/api/cloud/jobs/${id}/download`) : '',
+    downloadUrl: outputFile ? (isExternalUrl ? externalDownloadUrl : `/api/cloud/jobs/${id}/download`) : '',
     streamUrl: outputFile ? (isExternalUrl ? outputFile : `/storage/renders/${outputFile}`) : '',
     status,
     progress: Number(row.progress ?? 0),

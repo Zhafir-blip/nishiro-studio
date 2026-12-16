@@ -32,7 +32,14 @@ export const LOCAL_WORKER_DIR = path.join(ROOT_DIR, 'remotion-worker');
 
 export const PORT = Number(process.env.PORT || 3001);
 export const API_LOCAL_ORIGIN = `http://127.0.0.1:${PORT}`;
-export const PUBLIC_API_ORIGIN = process.env.PUBLIC_API_ORIGIN || API_LOCAL_ORIGIN;
+export const PUBLIC_API_ORIGIN = (
+  process.env.PUBLIC_API_ORIGIN ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : API_LOCAL_ORIGIN)
+).replace(/\/+$/, '');
 
 const ENV_REMOTION_DIR = (process.env.REMOTION_PROJECT_DIR || '').trim();
 export const REMOTION_PROJECT_DIR =

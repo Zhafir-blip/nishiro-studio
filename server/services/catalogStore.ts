@@ -4,6 +4,7 @@ import path from 'node:path';
 import { TEMPLATE_CATALOG } from '../../src/data/catalog';
 import type { AspectRatioKey, TemplateOffer } from '../../src/types/preset';
 import {
+  ORDERS_STORAGE_DIR,
   PRESETS_STORAGE_DIR,
   SUPABASE_SERVICE_ROLE_KEY,
   SUPABASE_URL,
@@ -385,6 +386,49 @@ export async function uploadPresetMedia(
   fs.writeFileSync(path.join(PRESETS_STORAGE_DIR, objectName), buffer);
   return {
     url: `/storage/presets/${objectName}`,
+    storage: 'local',
+  };
+}
+
+export async function uploadOrderMedia(
+  orderId: string,
+  folder: 'media' | 'stickers',
+  originalName: string,
+  contentType: string,
+  buffer: Buffer
+): Promise<{ url: string; storage: 'supabase' | 'local' }> {
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, '') || 'misc';
+  const objectName = buildSafeObjectName(originalName);
+
+  if (isSupabaseConfigured()) {
+    const storagePath = `orders/${safeOrderId}/${folder}/${objectName}`;
+    const resp = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/presets/${storagePath}`,
+      {
+        method: 'POST',
+        headers: supabaseHeaders({
+          'Content-Type': contentType || 'application/octet-stream',
+          'x-upsert': 'true',
+        }),
+        body: new Uint8Array(buffer),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`Upload media ke Supabase Storage gagal (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+    return {
+      url: `${SUPABASE_URL}/storage/v1/object/public/presets/${storagePath}`,
+      storage: 'supabase',
+    };
+  }
+
+  const dir = path.join(ORDERS_STORAGE_DIR, safeOrderId, folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, objectName), buffer);
+  return {
+    url: `/storage/orders/${safeOrderId}/${folder}/${objectName}`,
     storage: 'local',
   };
 }

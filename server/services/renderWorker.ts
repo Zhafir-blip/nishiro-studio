@@ -13,7 +13,6 @@ import {
   REMOTION_BUNDLE_DIR,
   REMOTION_CLI_JS,
   REMOTION_PROJECT_DIR,
-  RENDER_ENGINE,
   RENDERS_STORAGE_DIR,
   ROOT_DIR,
   SAMPLES_DIR,
@@ -22,7 +21,6 @@ import {
   TMP_STORAGE_DIR,
 } from '../config';
 import { db } from '../db';
-import { dispatchGithubActionsRender } from './githubActionsWorker';
 
 export const REMOTION_SLUGS = new Set([
   'teh-hijau-edit',
@@ -178,6 +176,13 @@ export function buildRemotionProps(
     );
 
   if (slug === 'teh-hijau-edit') {
+    const customAudio =
+      config.audioUrl && /^https?:\/\//i.test(config.audioUrl)
+        ? config.audioUrl
+        : config.audioUrl && config.audioUrl.startsWith('/storage/')
+          ? resolveMediaUrlForRemotion(config.audioUrl, originOverride)
+          : undefined;
+
     return {
       photo1: pickMedia('photo1'),
       photo2: pickMedia('photo2'),
@@ -187,6 +192,7 @@ export function buildRemotionProps(
       matchaColor: config.colors.matchaColor ?? defColors.matchaColor ?? '#6A9E5B',
       creamBg: config.colors.creamBg ?? defColors.creamBg ?? '#FAF6EE',
       stampColor: config.colors.stampColor ?? defColors.stampColor ?? '#E04F3E',
+      ...(customAudio ? { audioUrl: customAudio } : {}),
     };
   }
 
@@ -748,10 +754,6 @@ async function processQueue(): Promise<void> {
 }
 
 export function enqueueRenderJob(jobId: string): void {
-  if (RENDER_ENGINE === 'github_actions') {
-    void dispatchGithubActionsRender(jobId, buildRemotionProps);
-    return;
-  }
   renderQueue.push(jobId);
   void processQueue();
 }

@@ -6,45 +6,49 @@ import {
   PUBLIC_API_ORIGIN,
   RENDER_WEBHOOK_SECRET,
 } from '../config';
-import { getOfferBySlug } from '../../src/data/catalog';
 import type { EditorConfigState } from '../../src/types/preset';
-import { db } from '../db';
+import { updateCloudRenderJob } from './cloudRenderStore';
 
-export async function dispatchGithubActionsRender(
-  jobId: string,
-  buildPropsFn: (slug: string, config: EditorConfigState, originOverride?: string) => Record<string, unknown>
-): Promise<void> {
-  const jobRow = db.prepare('SELECT * FROM render_jobs WHERE id = ?').get(jobId);
-  if (!jobRow) return;
+export async function dispatchGithubActionsRender(params: {
+  jobId: string;
+  slug: string;
+  config: EditorConfigState;
+  totalFrames: number;
+  fps: number;
+  testClip: boolean;
+  buildPropsFn: (
+    slug: string,
+    config: EditorConfigState,
+    originOverride?: string
+  ) => Record<string, unknown>;
+}): Promise<void> {
+  const { jobId, slug, config, totalFrames, fps, testClip, buildPropsFn } = params;
 
-  const markFailed = (reason: string) => {
-    db.prepare(
-      `UPDATE render_jobs SET status = 'failed', stage = 'Gagal memicu GitHub Actions', error_message = ?, eta_sec = 0 WHERE id = ?`
-    ).run(reason, jobId);
+  const markFailed = async (reason: string) => {
+    await updateCloudRenderJob(jobId, {
+      status: 'failed',
+      stage: 'Gagal memicu GitHub Actions',
+      errorMessage: reason,
+      etaSec: 0,
+    });
   };
 
   if (!GITHUB_TOKEN || !GITHUB_REPO) {
-    markFailed('GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.');
+    await markFailed('GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.');
     return;
   }
 
-  const orderRow = db
-    .prepare('SELECT * FROM owned_orders WHERE order_id = ?')
-    .get(String(jobRow.order_id));
-  if (!orderRow) {
-    markFailed('Order tidak ditemukan.');
-    return;
-  }
-
-  const offer = getOfferBySlug(String(jobRow.slug));
-  const compositionId = offer?.remotionId || 'TehHijauEdit';
-  const config = JSON.parse(String(orderRow.config_json)) as EditorConfigState;
-  const props = buildPropsFn(String(jobRow.slug), config, PUBLIC_API_ORIGIN);
+  // Portable cloud worker currently hosts TehHijauEdit composition
+  const compositionId = 'TehHijauEdit';
+  const props = buildPropsFn(slug === 'teh-hijau-edit' ? slug : 'teh-hijau-edit', config, PUBLIC_API_ORIGIN);
   const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, '')}/api/cloud/webhook/render-complete`;
 
-  db.prepare(
-    `UPDATE render_jobs SET status = 'rendering', progress = 10, stage = 'Mengirim job ke GitHub Actions cloud worker...', eta_sec = 90 WHERE id = ?`
-  ).run(jobId);
+  await updateCloudRenderJob(jobId, {
+    status: 'rendering',
+    progress: 12,
+    stage: 'Mengirim job ke GitHub Actions cloud worker...',
+    etaSec: testClip ? 75 : 150,
+  });
 
   try {
     const res = await fetch(
@@ -63,8 +67,9 @@ export async function dispatchGithubActionsRender(
             job_id: jobId,
             composition_id: compositionId,
             props_json: JSON.stringify(props),
-            total_frames: String(jobRow.total_frames),
-            fps: String(offer?.fps ?? 60),
+            total_frames: String(totalFrames),
+            fps: String(fps),
+            scale: testClip ? '0.5' : '1',
             webhook_url: webhookUrl,
             webhook_secret: RENDER_WEBHOOK_SECRET || 'dev-webhook-secret',
           },
@@ -75,14 +80,17 @@ export async function dispatchGithubActionsRender(
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      markFailed(`GitHub Actions HTTP ${res.status}: ${text.slice(0, 160)}`);
+      await markFailed(`GitHub Actions HTTP ${res.status}: ${text.slice(0, 160)}`);
       return;
     }
 
-    db.prepare(
-      `UPDATE render_jobs SET progress = 25, stage = 'GitHub Actions Ubuntu worker sedang merender MP4...', eta_sec = 75 WHERE id = ?`
-    ).run(jobId);
+    await updateCloudRenderJob(jobId, {
+      status: 'rendering',
+      progress: 28,
+      stage: 'GitHub Actions Ubuntu worker sedang menyiapkan Chromium & merender MP4...',
+      etaSec: testClip ? 65 : 135,
+    });
   } catch (err) {
-    markFailed(err instanceof Error ? err.message : 'Gagal menghubungi GitHub Actions API.');
+    await markFailed(err instanceof Error ? err.message : 'Gagal menghubungi GitHub Actions API.');
   }
 }

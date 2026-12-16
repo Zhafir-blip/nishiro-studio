@@ -186,6 +186,17 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
 
         if (res.job.status === 'completed') {
           window.clearInterval(timer);
+          if (order) {
+            const deduped = [
+              res.job,
+              ...order.renderHistory.filter((j) => j.id !== res.job.id),
+            ].slice(0, 10);
+            onOrderUpdated({
+              ...order,
+              remainingQuota: Math.max(0, order.remainingQuota - 1),
+              renderHistory: deduped,
+            });
+          }
           await onRefreshOrders();
           onShowToast(`Render selesai! MP4 ${res.job.resolution} siap diputar & diunduh.`);
           window.setTimeout(() => setActiveJob(null), 600);

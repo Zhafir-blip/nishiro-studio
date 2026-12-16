@@ -97,3 +97,31 @@ grant select on table public.catalog_presets to anon, authenticated;
 insert into storage.buckets (id, name, public)
 values ('presets', 'presets', true)
 on conflict (id) do nothing;
+
+-- Antrean & status Cloud Render Job lintas instance Vercel + GitHub Actions
+create table if not exists public.cloud_render_jobs (
+  id text primary key,
+  order_id text not null,
+  user_id text not null,
+  slug text not null,
+  preset_name text not null,
+  engine text not null,
+  resolution text not null,
+  fps_label text not null,
+  render_preset_id text not null,
+  test_clip boolean not null default false,
+  status text not null,
+  progress integer not null default 0,
+  stage text not null,
+  current_frame integer not null default 0,
+  total_frames integer not null default 0,
+  eta_sec integer not null default 0,
+  output_file text,
+  error_message text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz
+);
+
+create index if not exists idx_cloud_render_jobs_order on public.cloud_render_jobs(order_id);
+grant all on table public.cloud_render_jobs to service_role;
+grant select on table public.cloud_render_jobs to anon, authenticated;

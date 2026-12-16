@@ -27,6 +27,11 @@ on:
         required: false
         default: '60'
         type: string
+      scale:
+        description: Render resolution scale (0.5 for 540p test clip, 1 for 1080p)
+        required: false
+        default: '1'
+        type: string
       webhook_url:
         description: NISHIRO STUDIO completion webhook URL
         required: false
@@ -51,6 +56,16 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Cache remotion-worker node_modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            remotion-worker/node_modules
+            ~/.cache/remotion
+          key: remotion-worker-v1-${{ hashFiles('remotion-worker/package.json') }}
+          restore-keys: |
+            remotion-worker-v1-
+
       - name: Install remotion-worker dependencies
         working-directory: remotion-worker
         run: npm install --no-audit --no-fund
@@ -74,15 +89,18 @@ jobs:
           JOB_ID: ${{ inputs.job_id }}
           COMP_ID: ${{ inputs.composition_id }}
           TOTAL_FRAMES: ${{ inputs.total_frames }}
+          RENDER_SCALE: ${{ inputs.scale }}
         run: |
           END_FRAME=$((TOTAL_FRAMES - 1))
           if [ "$END_FRAME" -lt 1 ]; then
             END_FRAME=299
           fi
+          SCALE_VAL="${RENDER_SCALE:-1}"
           OUT_FILE="out/${JOB_ID}.mp4"
           npx remotion render src/index.ts "$COMP_ID" "$OUT_FILE" \
             --props=./props.json \
             --frames="0-${END_FRAME}" \
+            --scale="${SCALE_VAL}" \
             --codec=h264 \
             --crf=18 \
             --gl=swangle
@@ -101,7 +119,7 @@ jobs:
           fi
           FILE_PATH="remotion-worker/out/${JOB_ID}.mp4"
           TARGET_PATH="${SUPABASE_URL%/}/storage/v1/object/renders/${JOB_ID}.mp4"
-          curl --fail-with-body -sS -X POST "$TARGET_PATH" \
+          curl --retry 3 --fail-with-body -sS -X POST "$TARGET_PATH" \
             -H "Authorization: Bearer ${SUPABASE_KEY}" \
             -H "apikey: ${SUPABASE_KEY}" \
             -H "Content-Type: video/mp4" \
@@ -126,7 +144,7 @@ jobs:
           VIDEO_URL: ${{ steps.upload_supabase.outputs.video_url }}
         run: |
           FINAL_URL="${VIDEO_URL:-https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}}"
-          curl --fail-with-body -sS -X POST "$WEBHOOK_URL" \
+          curl --retry 3 --fail-with-body -sS -X POST "$WEBHOOK_URL" \
             -H "Content-Type: application/json" \
             -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
             -d "{\"jobId\":\"${JOB_ID}\",\"status\":\"completed\",\"videoUrl\":\"${FINAL_URL}\"}"
@@ -138,7 +156,7 @@ jobs:
           WEBHOOK_SECRET: ${{ inputs.webhook_secret }}
           JOB_ID: ${{ inputs.job_id }}
         run: |
-          curl -sS -X POST "$WEBHOOK_URL" \
+          curl --retry 2 -sS -X POST "$WEBHOOK_URL" \
             -H "Content-Type: application/json" \
             -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
             -d "{\"jobId\":\"${JOB_ID}\",\"status\":\"failed\",\"errorMessage\":\"GitHub Actions render job failed. Check Actions log.\"}" || true

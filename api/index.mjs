@@ -31,7 +31,7 @@ var DIST_DIR = path.join(ROOT_DIR, "dist");
 var LOCAL_WORKER_DIR = path.join(ROOT_DIR, "remotion-worker");
 var PORT = Number(process.env.PORT || 3001);
 var API_LOCAL_ORIGIN = `http://127.0.0.1:${PORT}`;
-var PUBLIC_API_ORIGIN = process.env.PUBLIC_API_ORIGIN || API_LOCAL_ORIGIN;
+var PUBLIC_API_ORIGIN = (process.env.PUBLIC_API_ORIGIN || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : API_LOCAL_ORIGIN)).replace(/\/+$/, "");
 var ENV_REMOTION_DIR = (process.env.REMOTION_PROJECT_DIR || "").trim();
 var REMOTION_PROJECT_DIR = ENV_REMOTION_DIR && fs.existsSync(ENV_REMOTION_DIR) ? ENV_REMOTION_DIR : fs.existsSync(LOCAL_WORKER_DIR) ? LOCAL_WORKER_DIR : ENV_REMOTION_DIR || "d:\\my_project\\tiktok-studio";
 var REMOTION_CLI_JS = path.join(
@@ -857,20 +857,22 @@ function mapUserRow(row) {
 }
 function mapRenderJobRow(row) {
   const id = String(row.id);
+  const slug = String(row.slug);
   const status = String(row.status);
   const outputFile = row.output_file ? String(row.output_file) : "";
   const isExternalUrl = /^https?:\/\//i.test(outputFile);
+  const externalDownloadUrl = isExternalUrl && outputFile.includes("/storage/v1/object/") ? `${outputFile}${outputFile.includes("?") ? "&" : "?"}download=${encodeURIComponent(`${slug}-${id}.mp4`)}` : outputFile;
   return {
     id,
     orderId: String(row.order_id),
-    slug: String(row.slug),
+    slug,
     presetName: String(row.preset_name),
     engine: String(row.engine),
     resolution: String(row.resolution),
     fpsLabel: String(row.fps_label),
     createdAt: String(row.created_at),
     expiresAt: row.expires_at ? String(row.expires_at) : String(row.created_at),
-    downloadUrl: outputFile ? isExternalUrl ? outputFile : `/api/cloud/jobs/${id}/download` : "",
+    downloadUrl: outputFile ? isExternalUrl ? externalDownloadUrl : `/api/cloud/jobs/${id}/download` : "",
     streamUrl: outputFile ? isExternalUrl ? outputFile : `/storage/renders/${outputFile}` : "",
     status,
     progress: Number(row.progress ?? 0),
@@ -1396,6 +1398,40 @@ async function uploadPresetMedia(originalName, contentType, buffer) {
     storage: "local"
   };
 }
+async function uploadOrderMedia(orderId, folder, originalName, contentType, buffer) {
+  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "") || "misc";
+  const objectName = buildSafeObjectName(originalName);
+  if (isSupabaseConfigured()) {
+    const storagePath = `orders/${safeOrderId}/${folder}/${objectName}`;
+    const resp = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/presets/${storagePath}`,
+      {
+        method: "POST",
+        headers: supabaseHeaders({
+          "Content-Type": contentType || "application/octet-stream",
+          "x-upsert": "true"
+        }),
+        body: new Uint8Array(buffer),
+        signal: AbortSignal.timeout(2e4)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Upload media ke Supabase Storage gagal (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+    return {
+      url: `${SUPABASE_URL}/storage/v1/object/public/presets/${storagePath}`,
+      storage: "supabase"
+    };
+  }
+  const dir = path3.join(ORDERS_STORAGE_DIR, safeOrderId, folder);
+  fs2.mkdirSync(dir, { recursive: true });
+  fs2.writeFileSync(path3.join(dir, objectName), buffer);
+  return {
+    url: `/storage/orders/${safeOrderId}/${folder}/${objectName}`,
+    storage: "local"
+  };
+}
 
 // server/services/paymentGateway.ts
 import crypto4 from "node:crypto";
@@ -1621,73 +1657,6 @@ import { execFile, spawn } from "node:child_process";
 import crypto5 from "node:crypto";
 import fs3 from "node:fs";
 import path4 from "node:path";
-
-// server/services/githubActionsWorker.ts
-async function dispatchGithubActionsRender(jobId, buildPropsFn) {
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
-  if (!jobRow) return;
-  const markFailed = (reason) => {
-    db.prepare(
-      `UPDATE render_jobs SET status = 'failed', stage = 'Gagal memicu GitHub Actions', error_message = ?, eta_sec = 0 WHERE id = ?`
-    ).run(reason, jobId);
-  };
-  if (!GITHUB_TOKEN || !GITHUB_REPO) {
-    markFailed("GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.");
-    return;
-  }
-  const orderRow = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(String(jobRow.order_id));
-  if (!orderRow) {
-    markFailed("Order tidak ditemukan.");
-    return;
-  }
-  const offer = getOfferBySlug(String(jobRow.slug));
-  const compositionId = offer?.remotionId || "TehHijauEdit";
-  const config = JSON.parse(String(orderRow.config_json));
-  const props = buildPropsFn(String(jobRow.slug), config, PUBLIC_API_ORIGIN);
-  const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, "")}/api/cloud/webhook/render-complete`;
-  db.prepare(
-    `UPDATE render_jobs SET status = 'rendering', progress = 10, stage = 'Mengirim job ke GitHub Actions cloud worker...', eta_sec = 90 WHERE id = ?`
-  ).run(jobId);
-  try {
-    const res = await fetch(
-      `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW_ID)}/dispatches`,
-      {
-        method: "POST",
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${GITHUB_TOKEN}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          ref: GITHUB_REF,
-          inputs: {
-            job_id: jobId,
-            composition_id: compositionId,
-            props_json: JSON.stringify(props),
-            total_frames: String(jobRow.total_frames),
-            fps: String(offer?.fps ?? 60),
-            webhook_url: webhookUrl,
-            webhook_secret: RENDER_WEBHOOK_SECRET || "dev-webhook-secret"
-          }
-        }),
-        signal: AbortSignal.timeout(1e4)
-      }
-    );
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      markFailed(`GitHub Actions HTTP ${res.status}: ${text.slice(0, 160)}`);
-      return;
-    }
-    db.prepare(
-      `UPDATE render_jobs SET progress = 25, stage = 'GitHub Actions Ubuntu worker sedang merender MP4...', eta_sec = 75 WHERE id = ?`
-    ).run(jobId);
-  } catch (err) {
-    markFailed(err instanceof Error ? err.message : "Gagal menghubungi GitHub Actions API.");
-  }
-}
-
-// server/services/renderWorker.ts
 var REMOTION_SLUGS = /* @__PURE__ */ new Set([
   "teh-hijau-edit",
   "her-minimalist-sky",
@@ -1810,6 +1779,7 @@ function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
     originOverride
   );
   if (slug === "teh-hijau-edit") {
+    const customAudio = config.audioUrl && /^https?:\/\//i.test(config.audioUrl) ? config.audioUrl : config.audioUrl && config.audioUrl.startsWith("/storage/") ? resolveMediaUrlForRemotion(config.audioUrl, originOverride) : void 0;
     return {
       photo1: pickMedia("photo1"),
       photo2: pickMedia("photo2"),
@@ -1818,7 +1788,8 @@ function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
       watermarkTag: config.texts.watermarkTag ?? defTexts.watermarkTag ?? "@nishiro.studio",
       matchaColor: config.colors.matchaColor ?? defColors.matchaColor ?? "#6A9E5B",
       creamBg: config.colors.creamBg ?? defColors.creamBg ?? "#FAF6EE",
-      stampColor: config.colors.stampColor ?? defColors.stampColor ?? "#E04F3E"
+      stampColor: config.colors.stampColor ?? defColors.stampColor ?? "#E04F3E",
+      ...customAudio ? { audioUrl: customAudio } : {}
     };
   }
   if (slug === "her-minimalist-sky") {
@@ -2281,10 +2252,6 @@ async function processQueue() {
   workerActive = false;
 }
 function enqueueRenderJob(jobId) {
-  if (RENDER_ENGINE === "github_actions") {
-    void dispatchGithubActionsRender(jobId, buildRemotionProps);
-    return;
-  }
   renderQueue.push(jobId);
   void processQueue();
 }
@@ -2717,50 +2684,357 @@ import fs4 from "node:fs";
 import path5 from "node:path";
 import { Router as Router3 } from "express";
 import multer2 from "multer";
-var cloudRouter = Router3();
-var uploadMedia = multer2({
-  storage: multer2.diskStorage({
-    destination: (req, _file, cb) => {
-      const orderId = String(req.body?.orderId || req.query?.orderId || "misc").replace(
-        /[^a-zA-Z0-9_-]/g,
-        ""
-      );
-      const dir = path5.join(ORDERS_STORAGE_DIR, orderId, "media");
-      fs4.mkdirSync(dir, { recursive: true });
-      cb(null, dir);
-    },
-    filename: (req, file, cb) => {
-      const slotKey = String(req.body?.slotKey || "slot").replace(/[^a-zA-Z0-9_-]/g, "");
-      const ext = path5.extname(file.originalname) || ".jpg";
-      cb(null, `${slotKey}_${Date.now()}${ext}`);
+
+// server/services/cloudRenderStore.ts
+function supabaseHeaders2(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    ...extra ?? {}
+  };
+}
+function mapSupabaseJobRow(row) {
+  const mapped = mapRenderJobRow(row);
+  return {
+    ...mapped,
+    userId: String(row.user_id ?? ""),
+    renderPresetId: row.render_preset_id ? String(row.render_preset_id) : void 0,
+    testClip: Boolean(row.test_clip),
+    outputFile: row.output_file ? String(row.output_file) : void 0
+  };
+}
+async function createCloudRenderJob(params) {
+  try {
+    db.prepare(
+      `INSERT OR REPLACE INTO render_jobs (
+        id, order_id, user_id, slug, preset_name, engine, resolution, fps_label,
+        render_preset_id, test_clip, status, progress, stage, current_frame, total_frames, eta_sec, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, 0, ?, ?, ?)`
+    ).run(
+      params.id,
+      params.orderId,
+      params.userId,
+      params.slug,
+      params.presetName,
+      params.engine,
+      params.resolution,
+      params.fpsLabel,
+      params.renderPresetId,
+      params.testClip ? 1 : 0,
+      params.stage,
+      params.totalFrames,
+      params.etaSec,
+      params.createdAt
+    );
+  } catch {
+  }
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(`${SUPABASE_URL}/rest/v1/cloud_render_jobs`, {
+      method: "POST",
+      headers: supabaseHeaders2({
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+      }),
+      body: JSON.stringify({
+        id: params.id,
+        order_id: params.orderId,
+        user_id: params.userId,
+        slug: params.slug,
+        preset_name: params.presetName,
+        engine: params.engine,
+        resolution: params.resolution,
+        fps_label: params.fpsLabel,
+        render_preset_id: params.renderPresetId,
+        test_clip: params.testClip,
+        status: "queued",
+        progress: 0,
+        stage: params.stage,
+        current_frame: 0,
+        total_frames: params.totalFrames,
+        eta_sec: params.etaSec,
+        created_at: params.createdAt
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (resp.ok) {
+      const rows = await resp.json();
+      if (rows[0]) return mapSupabaseJobRow(rows[0]);
     }
-  }),
+  }
+  return {
+    id: params.id,
+    orderId: params.orderId,
+    userId: params.userId,
+    slug: params.slug,
+    presetName: params.presetName,
+    engine: params.engine,
+    resolution: params.resolution,
+    fpsLabel: params.fpsLabel,
+    renderPresetId: params.renderPresetId,
+    testClip: params.testClip,
+    status: "queued",
+    progress: 0,
+    stage: params.stage,
+    currentFrame: 0,
+    totalFrames: params.totalFrames,
+    etaSec: params.etaSec,
+    createdAt: params.createdAt,
+    expiresAt: params.createdAt,
+    downloadUrl: "",
+    streamUrl: ""
+  };
+}
+async function updateCloudRenderJob(jobId, patch) {
+  const localCols = [];
+  const localVals = [];
+  const supaBody = {};
+  if (patch.status !== void 0) {
+    localCols.push("status = ?");
+    localVals.push(patch.status);
+    supaBody.status = patch.status;
+  }
+  if (patch.progress !== void 0) {
+    const p = Math.max(0, Math.min(100, Math.round(patch.progress)));
+    localCols.push("progress = ?");
+    localVals.push(p);
+    supaBody.progress = p;
+  }
+  if (patch.stage !== void 0) {
+    localCols.push("stage = ?");
+    localVals.push(patch.stage);
+    supaBody.stage = patch.stage;
+  }
+  if (patch.currentFrame !== void 0) {
+    localCols.push("current_frame = ?");
+    localVals.push(patch.currentFrame);
+    supaBody.current_frame = patch.currentFrame;
+  }
+  if (patch.etaSec !== void 0) {
+    const eta = Math.max(0, Math.round(patch.etaSec));
+    localCols.push("eta_sec = ?");
+    localVals.push(eta);
+    supaBody.eta_sec = eta;
+  }
+  if (patch.outputFile !== void 0) {
+    localCols.push("output_file = ?");
+    localVals.push(patch.outputFile);
+    supaBody.output_file = patch.outputFile;
+  }
+  if (patch.errorMessage !== void 0) {
+    localCols.push("error_message = ?");
+    localVals.push(patch.errorMessage);
+    supaBody.error_message = patch.errorMessage;
+  }
+  if (patch.expiresAt !== void 0) {
+    localCols.push("expires_at = ?");
+    localVals.push(patch.expiresAt);
+    supaBody.expires_at = patch.expiresAt;
+  }
+  if (localCols.length > 0) {
+    try {
+      localVals.push(jobId);
+      db.prepare(`UPDATE render_jobs SET ${localCols.join(", ")} WHERE id = ?`).run(...localVals);
+    } catch {
+    }
+  }
+  if (isSupabaseConfigured() && Object.keys(supaBody).length > 0) {
+    try {
+      await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}`,
+        {
+          method: "PATCH",
+          headers: supabaseHeaders2({ "Content-Type": "application/json" }),
+          body: JSON.stringify(supaBody),
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+    } catch {
+    }
+  }
+}
+async function getCloudRenderJob(jobId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?id=eq.${encodeURIComponent(jobId)}&limit=1`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows = await resp.json();
+        if (rows[0]) return mapSupabaseJobRow(rows[0]);
+      }
+    } catch {
+    }
+  }
+  const row = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
+  if (!row) return null;
+  return mapSupabaseJobRow(row);
+}
+async function listCloudRenderJobsForOrder(orderId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?order_id=eq.${encodeURIComponent(orderId)}&status=eq.completed&order=created_at.desc&limit=10`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(
+    `SELECT * FROM render_jobs WHERE order_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 10`
+  ).all(orderId);
+  return rows.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+}
+async function listCloudRenderJobsForUser(userId) {
+  if (isSupabaseConfigured()) {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/cloud_render_jobs?user_id=eq.${encodeURIComponent(userId)}&status=eq.completed&order=created_at.desc&limit=30`,
+        {
+          headers: supabaseHeaders2({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6e3)
+        }
+      );
+      if (resp.ok) {
+        const rows2 = await resp.json();
+        return rows2.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+      }
+    } catch {
+    }
+  }
+  const rows = db.prepare(
+    `SELECT * FROM render_jobs WHERE user_id = ? AND status = 'completed' ORDER BY created_at DESC LIMIT 30`
+  ).all(userId);
+  return rows.map((r) => mapRenderJobRow(r)).filter((j) => Boolean(j.streamUrl));
+}
+
+// server/services/githubActionsWorker.ts
+async function dispatchGithubActionsRender(params) {
+  const { jobId, slug, config, totalFrames, fps, testClip, buildPropsFn } = params;
+  const markFailed = async (reason) => {
+    await updateCloudRenderJob(jobId, {
+      status: "failed",
+      stage: "Gagal memicu GitHub Actions",
+      errorMessage: reason,
+      etaSec: 0
+    });
+  };
+  if (!GITHUB_TOKEN || !GITHUB_REPO) {
+    await markFailed("GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.");
+    return;
+  }
+  const compositionId = "TehHijauEdit";
+  const props = buildPropsFn(slug === "teh-hijau-edit" ? slug : "teh-hijau-edit", config, PUBLIC_API_ORIGIN);
+  const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, "")}/api/cloud/webhook/render-complete`;
+  await updateCloudRenderJob(jobId, {
+    status: "rendering",
+    progress: 12,
+    stage: "Mengirim job ke GitHub Actions cloud worker...",
+    etaSec: testClip ? 75 : 150
+  });
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW_ID)}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${GITHUB_TOKEN}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          ref: GITHUB_REF,
+          inputs: {
+            job_id: jobId,
+            composition_id: compositionId,
+            props_json: JSON.stringify(props),
+            total_frames: String(totalFrames),
+            fps: String(fps),
+            scale: testClip ? "0.5" : "1",
+            webhook_url: webhookUrl,
+            webhook_secret: RENDER_WEBHOOK_SECRET || "dev-webhook-secret"
+          }
+        }),
+        signal: AbortSignal.timeout(1e4)
+      }
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      await markFailed(`GitHub Actions HTTP ${res.status}: ${text.slice(0, 160)}`);
+      return;
+    }
+    await updateCloudRenderJob(jobId, {
+      status: "rendering",
+      progress: 28,
+      stage: "GitHub Actions Ubuntu worker sedang menyiapkan Chromium & merender MP4...",
+      etaSec: testClip ? 65 : 135
+    });
+  } catch (err) {
+    await markFailed(err instanceof Error ? err.message : "Gagal menghubungi GitHub Actions API.");
+  }
+}
+
+// server/routes/cloud.ts
+var cloudRouter = Router3();
+var uploadMediaMemory = multer2({
+  storage: multer2.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 }
 });
 function getAuthorizedOrder(orderId, userId, isAdmin) {
   const row = isAdmin ? db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId) : db.prepare("SELECT * FROM owned_orders WHERE order_id = ? AND user_id = ?").get(orderId, userId);
   return row;
 }
-cloudRouter.get("/order/:orderId", requireAuth, (req, res) => {
-  const row = getAuthorizedOrder(
-    String(req.params.orderId),
-    req.user.id,
-    req.user.role === "admin"
-  );
+async function getOrHydrateAdminTestOrder(orderId, user, slugHint) {
+  const existing = getAuthorizedOrder(orderId, user.id, user.role === "admin");
+  if (existing) return existing;
+  if (user.role === "admin" && orderId.startsWith("ORD-ADM-")) {
+    const slug = slugHint || "teh-hijau-edit";
+    const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
+    if (!offer) return void 0;
+    const schema = getSchemaOrFallback(offer);
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    try {
+      db.prepare(
+        `INSERT OR IGNORE INTO owned_orders (
+          order_id, user_id, slug, remaining_quota, total_quota,
+          purchased_at, updated_at, config_json
+        ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
+      ).run(orderId, user.id, offer.slug, now, now, JSON.stringify(schema.defaults));
+    } catch {
+    }
+    return db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
+  }
+  return void 0;
+}
+cloudRouter.get("/order/:orderId", requireAuth, async (req, res) => {
+  const row = await getOrHydrateAdminTestOrder(String(req.params.orderId), req.user);
   if (!row) {
     res.status(404).json({ error: "Order preset tidak ditemukan." });
     return;
   }
-  res.json({ order: mapOwnedOrderRow(row) });
+  const order = mapOwnedOrderRow(row);
+  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
+  res.json({ order });
 });
-cloudRouter.post("/save-config", requireAuth, (req, res) => {
+cloudRouter.post("/save-config", requireAuth, async (req, res) => {
   const orderId = String(req.body?.orderId ?? "");
   const config = req.body?.config;
   if (!orderId || !config) {
     res.status(400).json({ error: "orderId dan config wajib dikirim." });
     return;
   }
-  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
+  const row = await getOrHydrateAdminTestOrder(orderId, req.user);
   if (!row) {
     res.status(404).json({ error: "Order preset tidak ditemukan." });
     return;
@@ -2772,61 +3046,95 @@ cloudRouter.post("/save-config", requireAuth, (req, res) => {
     orderId
   );
   const updated = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
-  res.json({ order: mapOwnedOrderRow(updated) });
+  const order = mapOwnedOrderRow(updated);
+  order.renderHistory = await listCloudRenderJobsForOrder(order.orderId);
+  res.json({ order });
 });
-cloudRouter.post("/upload-photo", requireAuth, uploadMedia.single("file"), (req, res) => {
-  const orderId = String(req.body?.orderId ?? "");
-  const slotKey = String(req.body?.slotKey ?? "");
-  if (!orderId || !slotKey || !req.file) {
-    res.status(400).json({ error: "orderId, slotKey, dan file foto wajib diisi." });
-    return;
+cloudRouter.post("/upload-photo", requireAuth, uploadMediaMemory.single("file"), async (req, res) => {
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    const slotKey = String(req.body?.slotKey ?? "");
+    if (!orderId || !slotKey || !req.file) {
+      res.status(400).json({ error: "orderId, slotKey, dan file foto wajib diisi." });
+      return;
+    }
+    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    const uploaded = await uploadOrderMedia(
+      orderId,
+      "media",
+      `${slotKey}_${req.file.originalname}`,
+      req.file.mimetype || "image/jpeg",
+      req.file.buffer
+    );
+    res.json({ url: uploaded.url, slotKey, storage: uploaded.storage });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal mengunggah foto."
+    });
   }
-  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
-  }
-  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
-  const publicUrl = `/storage/orders/${safeOrderId}/media/${req.file.filename}`;
-  res.json({ url: publicUrl, slotKey });
 });
-cloudRouter.post("/save-sticker-mask", requireAuth, (req, res) => {
-  const orderId = String(req.body?.orderId ?? "");
-  const slotKey = String(req.body?.slotKey ?? "").replace(/[^a-zA-Z0-9_-]/g, "");
-  const dataUrl = String(req.body?.dataUrl ?? "");
-  if (!orderId || !slotKey || !dataUrl.startsWith("data:image/png;base64,")) {
-    res.status(400).json({ error: "Format PNG sticker tidak valid." });
-    return;
+cloudRouter.post("/save-sticker-mask", requireAuth, async (req, res) => {
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    const slotKey = String(req.body?.slotKey ?? "").replace(/[^a-zA-Z0-9_-]/g, "");
+    const dataUrl = String(req.body?.dataUrl ?? "");
+    if (!orderId || !slotKey || !dataUrl.startsWith("data:image/png;base64,")) {
+      res.status(400).json({ error: "Format PNG sticker tidak valid." });
+      return;
+    }
+    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    const b64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+    const uploaded = await uploadOrderMedia(
+      orderId,
+      "stickers",
+      `${slotKey}.png`,
+      "image/png",
+      Buffer.from(b64, "base64")
+    );
+    res.json({ url: uploaded.url, slotKey, storage: uploaded.storage });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal menyimpan stiker."
+    });
   }
-  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
-  }
-  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
-  const dir = path5.join(ORDERS_STORAGE_DIR, safeOrderId, "stickers");
-  fs4.mkdirSync(dir, { recursive: true });
-  const filename = `${slotKey}_${Date.now()}.png`;
-  const b64 = dataUrl.replace(/^data:image\/png;base64,/, "");
-  fs4.writeFileSync(path5.join(dir, filename), Buffer.from(b64, "base64"));
-  res.json({ url: `/storage/orders/${safeOrderId}/stickers/${filename}`, slotKey });
 });
-cloudRouter.post("/upload-audio", requireAuth, uploadMedia.single("file"), (req, res) => {
-  const orderId = String(req.body?.orderId ?? "");
-  if (!orderId || !req.file) {
-    res.status(400).json({ error: "orderId dan file audio wajib diisi." });
-    return;
+cloudRouter.post("/upload-audio", requireAuth, uploadMediaMemory.single("file"), async (req, res) => {
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    if (!orderId || !req.file) {
+      res.status(400).json({ error: "orderId dan file audio wajib diisi." });
+      return;
+    }
+    const row = await getOrHydrateAdminTestOrder(orderId, req.user);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    const uploaded = await uploadOrderMedia(
+      orderId,
+      "media",
+      req.file.originalname,
+      req.file.mimetype || "audio/mpeg",
+      req.file.buffer
+    );
+    res.json({
+      url: uploaded.url,
+      fileName: req.file.originalname,
+      storage: uploaded.storage
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal mengunggah audio."
+    });
   }
-  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
-  }
-  const safeOrderId = orderId.replace(/[^a-zA-Z0-9_-]/g, "");
-  res.json({
-    url: `/storage/orders/${safeOrderId}/media/${req.file.filename}`,
-    fileName: req.file.originalname
-  });
 });
 cloudRouter.post("/preview-still", requireAuth, async (req, res) => {
   try {
@@ -2848,107 +3156,136 @@ cloudRouter.post("/preview-still", requireAuth, async (req, res) => {
   }
 });
 cloudRouter.post("/render", requireAuth, async (req, res) => {
-  const orderId = String(req.body?.orderId ?? "");
-  const slug = String(req.body?.slug ?? "");
-  const testClip = Boolean(req.body?.testClip);
-  const config = req.body?.config;
-  const row = getAuthorizedOrder(orderId, req.user.id, req.user.role === "admin");
-  if (!row) {
-    res.status(404).json({ error: "Order preset tidak ditemukan." });
-    return;
+  try {
+    const orderId = String(req.body?.orderId ?? "");
+    const slug = String(req.body?.slug ?? "");
+    const testClip = Boolean(req.body?.testClip);
+    const config = req.body?.config;
+    const row = await getOrHydrateAdminTestOrder(orderId, req.user, slug);
+    if (!row) {
+      res.status(404).json({ error: "Order preset tidak ditemukan." });
+      return;
+    }
+    if (Number(row.remaining_quota) <= 0) {
+      res.status(402).json({ error: "Kuota render habis. Silakan top-up +5 kuota." });
+      return;
+    }
+    const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
+    const schema = getSchemaBySlug(slug);
+    if (!offer) {
+      res.status(400).json({ error: "Preset tidak valid." });
+      return;
+    }
+    const activeConfig = config ?? JSON.parse(String(row.config_json));
+    db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
+      JSON.stringify(activeConfig),
+      (/* @__PURE__ */ new Date()).toISOString(),
+      orderId
+    );
+    const chosenPreset = schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema?.renderPresets[0];
+    const isCloudWorker = RENDER_ENGINE === "github_actions";
+    const engine = isCloudWorker ? "remotion" : REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? "remotion" : "ffmpeg";
+    const totalFrames = testClip ? Math.min(offer.totalFrames, 300) : offer.totalFrames;
+    const resolutionLabel = testClip ? "Tes Cepat 5 Detik (540p)" : chosenPreset?.resolution ?? `${offer.width} \xD7 ${offer.height}`;
+    const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
+    const jobId = `job_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const createdJob = await createCloudRenderJob({
+      id: jobId,
+      orderId,
+      userId: String(row.user_id),
+      slug,
+      presetName: offer.name,
+      engine,
+      resolution: resolutionLabel,
+      fpsLabel,
+      renderPresetId: activeConfig.renderPresetId || "1080p60",
+      testClip,
+      totalFrames,
+      etaSec: isCloudWorker ? testClip ? 85 : 165 : testClip ? 20 : 60,
+      stage: isCloudWorker ? "Menghubungkan ke server render cloud GitHub Actions..." : "Menunggu antrean worker...",
+      createdAt: now
+    });
+    if (isCloudWorker) {
+      await dispatchGithubActionsRender({
+        jobId,
+        slug,
+        config: activeConfig,
+        totalFrames,
+        fps: offer.fps,
+        testClip,
+        buildPropsFn: buildRemotionProps
+      });
+      const updatedJob2 = await getCloudRenderJob(jobId) ?? createdJob;
+      res.json({ job: updatedJob2 });
+      return;
+    }
+    enqueueRenderJob(jobId);
+    const updatedJob = await getCloudRenderJob(jobId) ?? createdJob;
+    res.json({ job: updatedJob });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memulai render video."
+    });
   }
-  if (Number(row.remaining_quota) <= 0) {
-    res.status(402).json({ error: "Kuota render habis. Silakan top-up +5 kuota." });
-    return;
-  }
-  const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
-  const schema = getSchemaBySlug(slug);
-  if (!offer) {
-    res.status(400).json({ error: "Preset tidak valid." });
-    return;
-  }
-  const activeConfig = config ?? JSON.parse(String(row.config_json));
-  db.prepare(`UPDATE owned_orders SET config_json = ?, updated_at = ? WHERE order_id = ?`).run(
-    JSON.stringify(activeConfig),
-    (/* @__PURE__ */ new Date()).toISOString(),
-    orderId
-  );
-  const chosenPreset = schema?.renderPresets.find((p) => p.id === activeConfig.renderPresetId) ?? schema?.renderPresets[0];
-  const engine = REMOTION_SLUGS.has(slug) && isRemotionAvailable() ? "remotion" : "ffmpeg";
-  const totalFrames = testClip ? Math.min(offer.totalFrames, 300) : offer.totalFrames;
-  const resolutionLabel = testClip ? "Tes Cepat 5 Detik (540p)" : chosenPreset?.resolution ?? `${offer.width} \xD7 ${offer.height}`;
-  const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
-  const jobId = `job_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  db.prepare(
-    `INSERT INTO render_jobs (
-      id, order_id, user_id, slug, preset_name, engine, resolution, fps_label,
-      render_preset_id, test_clip, status, progress, stage, current_frame, total_frames, eta_sec, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 'Menunggu antrean worker...', 0, ?, 20, ?)`
-  ).run(
-    jobId,
-    orderId,
-    String(row.user_id),
-    slug,
-    offer.name,
-    engine,
-    resolutionLabel,
-    fpsLabel,
-    activeConfig.renderPresetId,
-    testClip ? 1 : 0,
-    totalFrames,
-    now
-  );
-  enqueueRenderJob(jobId);
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
-  res.json({ job: mapRenderJobRow(jobRow) });
 });
-cloudRouter.get("/jobs/:jobId", requireAuth, (req, res) => {
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
-  if (!jobRow) {
+cloudRouter.get("/jobs/:jobId", requireAuth, async (req, res) => {
+  const job = await getCloudRenderJob(String(req.params.jobId));
+  if (!job) {
     res.status(404).json({ error: "Job render tidak ditemukan." });
     return;
   }
-  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
+  if (job.userId !== req.user.id && req.user.role !== "admin") {
     res.status(403).json({ error: "Tidak memiliki akses ke job ini." });
     return;
   }
-  res.json({ job: mapRenderJobRow(jobRow) });
+  res.json({ job });
 });
-cloudRouter.post("/jobs/:jobId/cancel", requireAuth, (req, res) => {
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
-  if (!jobRow) {
-    res.status(404).json({ error: "Job render tidak ditemukan." });
-    return;
-  }
-  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
-    res.status(403).json({ error: "Tidak memiliki akses ke job ini." });
-    return;
-  }
+cloudRouter.post("/jobs/:jobId/cancel", requireAuth, async (req, res) => {
   const jobId = String(req.params.jobId);
+  const job = await getCloudRenderJob(jobId);
+  if (!job) {
+    res.status(404).json({ error: "Job render tidak ditemukan." });
+    return;
+  }
+  if (job.userId !== req.user.id && req.user.role !== "admin") {
+    res.status(403).json({ error: "Tidak memiliki akses ke job ini." });
+    return;
+  }
   cancelRenderJob(jobId);
-  const updated = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
-  res.json({ job: mapRenderJobRow(updated) });
+  await updateCloudRenderJob(jobId, {
+    status: "cancelled",
+    stage: "Dibatalkan \u2014 kuota tidak terpotong",
+    etaSec: 0
+  });
+  const updated = await getCloudRenderJob(jobId) ?? { ...job, status: "cancelled" };
+  res.json({ job: updated });
 });
-cloudRouter.get("/jobs/:jobId/download", requireAuth, (req, res) => {
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(req.params.jobId);
-  if (!jobRow || !jobRow.output_file) {
+cloudRouter.get("/jobs/:jobId/download", requireAuth, async (req, res) => {
+  const job = await getCloudRenderJob(String(req.params.jobId));
+  if (!job || !job.outputFile) {
     res.status(404).json({ error: "File render belum tersedia." });
     return;
   }
-  if (String(jobRow.user_id) !== req.user.id && req.user.role !== "admin") {
+  if (job.userId !== req.user.id && req.user.role !== "admin") {
     res.status(403).json({ error: "Tidak memiliki akses ke file ini." });
     return;
   }
-  const filePath = path5.join(RENDERS_STORAGE_DIR, String(jobRow.output_file));
+  if (/^https?:\/\//i.test(job.outputFile)) {
+    const fileName = `${job.slug}-${job.id}.mp4`;
+    const targetUrl = job.outputFile.includes("/storage/v1/object/") ? `${job.outputFile}${job.outputFile.includes("?") ? "&" : "?"}download=${encodeURIComponent(fileName)}` : job.outputFile;
+    res.redirect(targetUrl);
+    return;
+  }
+  const filePath = path5.join(RENDERS_STORAGE_DIR, job.outputFile);
   if (!fs4.existsSync(filePath)) {
     res.status(404).json({ error: "File MP4 tidak ditemukan di server." });
     return;
   }
-  const downloadName = `${String(jobRow.slug)}-${String(jobRow.id)}.mp4`;
+  const downloadName = `${job.slug}-${job.id}.mp4`;
   res.download(filePath, downloadName);
 });
-cloudRouter.post("/webhook/render-complete", (req, res) => {
+cloudRouter.post("/webhook/render-complete", async (req, res) => {
   const expectedSecret = RENDER_WEBHOOK_SECRET || "dev-webhook-secret";
   const providedSecret = String(req.headers["x-webhook-secret"] || "");
   if (providedSecret !== expectedSecret) {
@@ -2959,15 +3296,18 @@ cloudRouter.post("/webhook/render-complete", (req, res) => {
   const status = String(req.body?.status || "completed");
   const videoUrl = String(req.body?.videoUrl || "");
   const errorMessage = req.body?.errorMessage ? String(req.body.errorMessage) : null;
-  const jobRow = db.prepare("SELECT * FROM render_jobs WHERE id = ?").get(jobId);
-  if (!jobRow) {
+  const job = await getCloudRenderJob(jobId);
+  if (!job) {
     res.status(404).json({ error: "Render job tidak ditemukan." });
     return;
   }
   if (status === "failed") {
-    db.prepare(
-      `UPDATE render_jobs SET status = 'failed', stage = 'Cloud worker gagal \u2014 kuota aman', error_message = ?, eta_sec = 0 WHERE id = ?`
-    ).run(errorMessage || "Cloud render gagal", jobId);
+    await updateCloudRenderJob(jobId, {
+      status: "failed",
+      stage: "Cloud worker gagal \u2014 kuota aman",
+      errorMessage: errorMessage || "Cloud render gagal",
+      etaSec: 0
+    });
     res.json({ ok: true, status: "failed" });
     return;
   }
@@ -2975,28 +3315,26 @@ cloudRouter.post("/webhook/render-complete", (req, res) => {
     res.status(400).json({ error: "videoUrl wajib diisi saat completed." });
     return;
   }
-  const wasCompleted = String(jobRow.status) === "completed";
+  const wasCompleted = job.status === "completed";
   const expiresAt = new Date(Date.now() + BRAND_CONFIG.retentionHours * 60 * 60 * 1e3).toISOString();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare(
-      `UPDATE render_jobs
-       SET status = 'completed', progress = 100, stage = 'Selesai di Cloud Worker \u2014 siap diunduh',
-           current_frame = total_frames, eta_sec = 0, output_file = ?, expires_at = ?
-       WHERE id = ?`
-    ).run(videoUrl, expiresAt, jobId);
-    if (!wasCompleted) {
+  await updateCloudRenderJob(jobId, {
+    status: "completed",
+    progress: 100,
+    stage: "Selesai di Cloud Worker \u2014 siap diunduh",
+    currentFrame: job.totalFrames,
+    etaSec: 0,
+    outputFile: videoUrl,
+    expiresAt
+  });
+  if (!wasCompleted) {
+    try {
       db.prepare(
         `UPDATE owned_orders
          SET remaining_quota = MAX(0, remaining_quota - 1), updated_at = ?
          WHERE order_id = ?`
-      ).run((/* @__PURE__ */ new Date()).toISOString(), String(jobRow.order_id));
+      ).run((/* @__PURE__ */ new Date()).toISOString(), job.orderId);
+    } catch {
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    res.status(500).json({ error: err instanceof Error ? err.message : "Gagal update webhook." });
-    return;
   }
   res.json({ ok: true, status: "completed" });
 });
@@ -3081,12 +3419,59 @@ paymentsRouter.get("/stats", (_req, res) => {
   }
   res.json({ soldCounts: counts });
 });
-paymentsRouter.get("/orders", requireAuth, (req, res) => {
+paymentsRouter.get("/orders", requireAuth, async (req, res) => {
   const userId = req.user.id;
   const orderRows = db.prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`).all(userId);
   const txRows = db.prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`).all(userId);
+  const ownedOrders = await Promise.all(
+    orderRows.map(async (row) => {
+      const mapped = mapOwnedOrderRow(row);
+      const cloudJobs = await listCloudRenderJobsForOrder(mapped.orderId);
+      if (cloudJobs.length > 0) {
+        mapped.renderHistory = cloudJobs;
+      }
+      return mapped;
+    })
+  );
+  if (req.user.role === "admin") {
+    const existingIds = new Set(ownedOrders.map((o) => o.orderId));
+    const userCloudJobs = await listCloudRenderJobsForUser(userId);
+    const missingAdminOrders = /* @__PURE__ */ new Map();
+    for (const job of userCloudJobs) {
+      if (job.orderId.startsWith("ORD-ADM-") && !existingIds.has(job.orderId)) {
+        const list = missingAdminOrders.get(job.orderId) ?? [];
+        list.push(job);
+        missingAdminOrders.set(job.orderId, list);
+      }
+    }
+    for (const [orderId, jobs] of missingAdminOrders.entries()) {
+      const slug = jobs[0].slug;
+      const now = jobs[0].createdAt || (/* @__PURE__ */ new Date()).toISOString();
+      const offer = await getCatalogOfferBySlug(slug) ?? getOfferBySlug(slug);
+      const schema = offer ? getSchemaOrFallback(offer) : getSchemaBySlug(slug);
+      const defaultConfig = schema?.defaults ?? getSchemaBySlug("teh-hijau-edit").defaults;
+      try {
+        db.prepare(
+          `INSERT OR IGNORE INTO owned_orders (
+            order_id, user_id, slug, remaining_quota, total_quota, config_json, purchased_at, updated_at
+          ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
+        ).run(orderId, userId, slug, JSON.stringify(defaultConfig), now, now);
+      } catch {
+      }
+      ownedOrders.push({
+        orderId,
+        slug,
+        remainingQuota: 10,
+        totalQuota: 10,
+        purchasedAt: now,
+        updatedAt: now,
+        config: defaultConfig,
+        renderHistory: jobs
+      });
+    }
+  }
   res.json({
-    ownedOrders: orderRows.map(mapOwnedOrderRow),
+    ownedOrders,
     transactions: txRows.map(mapTransactionRow)
   });
 });

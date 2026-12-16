@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { BRAND_CONFIG } from '../../src/config/brand';
 import { getOfferBySlug, TEMPLATE_CATALOG } from '../../src/data/catalog';
+import { getSchemaBySlug, getSchemaOrFallback } from '../../src/data/schemas';
 import { ALLOW_SANDBOX_CONFIRM } from '../config';
 import {
   db,
@@ -11,6 +12,10 @@ import {
 } from '../db';
 import { requireAuth } from '../middleware/auth';
 import { getCatalogOfferBySlug } from '../services/catalogStore';
+import {
+  listCloudRenderJobsForOrder,
+  listCloudRenderJobsForUser,
+} from '../services/cloudRenderStore';
 import { notifyNewQrisOrder, notifyRrnClaim } from '../services/notifier';
 import {
   createQrisCharge,
@@ -46,7 +51,7 @@ paymentsRouter.get('/stats', (_req, res) => {
   res.json({ soldCounts: counts });
 });
 
-paymentsRouter.get('/orders', requireAuth, (req, res) => {
+paymentsRouter.get('/orders', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const orderRows = db
     .prepare(`SELECT * FROM owned_orders WHERE user_id = ? ORDER BY updated_at DESC`)
@@ -55,8 +60,59 @@ paymentsRouter.get('/orders', requireAuth, (req, res) => {
     .prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC`)
     .all(userId);
 
+  const ownedOrders = await Promise.all(
+    orderRows.map(async (row) => {
+      const mapped = mapOwnedOrderRow(row);
+      const cloudJobs = await listCloudRenderJobsForOrder(mapped.orderId);
+      if (cloudJobs.length > 0) {
+        mapped.renderHistory = cloudJobs;
+      }
+      return mapped;
+    })
+  );
+
+  // On cold serverless containers, restore Admin test orders that already have cloud renders in Supabase
+  if (req.user!.role === 'admin') {
+    const existingIds = new Set(ownedOrders.map((o) => o.orderId));
+    const userCloudJobs = await listCloudRenderJobsForUser(userId);
+    const missingAdminOrders = new Map<string, typeof userCloudJobs>();
+    for (const job of userCloudJobs) {
+      if (job.orderId.startsWith('ORD-ADM-') && !existingIds.has(job.orderId)) {
+        const list = missingAdminOrders.get(job.orderId) ?? [];
+        list.push(job);
+        missingAdminOrders.set(job.orderId, list);
+      }
+    }
+    for (const [orderId, jobs] of missingAdminOrders.entries()) {
+      const slug = jobs[0].slug;
+      const now = jobs[0].createdAt || new Date().toISOString();
+      const offer = (await getCatalogOfferBySlug(slug)) ?? getOfferBySlug(slug);
+      const schema = offer ? getSchemaOrFallback(offer) : getSchemaBySlug(slug);
+      const defaultConfig = schema?.defaults ?? getSchemaBySlug('teh-hijau-edit')!.defaults;
+      try {
+        db.prepare(
+          `INSERT OR IGNORE INTO owned_orders (
+            order_id, user_id, slug, remaining_quota, total_quota, config_json, purchased_at, updated_at
+          ) VALUES (?, ?, ?, 10, 10, ?, ?, ?)`
+        ).run(orderId, userId, slug, JSON.stringify(defaultConfig), now, now);
+      } catch {
+        // ignore
+      }
+      ownedOrders.push({
+        orderId,
+        slug,
+        remainingQuota: 10,
+        totalQuota: 10,
+        purchasedAt: now,
+        updatedAt: now,
+        config: defaultConfig,
+        renderHistory: jobs,
+      });
+    }
+  }
+
   res.json({
-    ownedOrders: orderRows.map(mapOwnedOrderRow),
+    ownedOrders,
     transactions: txRows.map(mapTransactionRow),
   });
 });
