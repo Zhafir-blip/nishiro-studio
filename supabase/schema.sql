@@ -1,0 +1,81 @@
+-- NISHIRO STUDIO — Supabase Postgres & Storage Schema (Free Tier Rp 0/bulan)
+-- Jalankan SQL ini di Supabase -> SQL Editor -> New Query
+
+create table if not exists public.users (
+  id text primary key,
+  name text not null,
+  email text not null unique,
+  password_hash text not null,
+  role text not null default 'user' check (role in ('user', 'admin')),
+  avatar_initials text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.sessions (
+  token text primary key,
+  user_id text not null references public.users(id) on delete cascade,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.transactions (
+  id text primary key,
+  code text not null unique,
+  user_id text not null references public.users(id) on delete cascade,
+  type text not null check (type in ('preset', 'quota')),
+  target_order_id text,
+  items_json jsonb not null,
+  subtotal integer not null,
+  discount integer not null default 0,
+  unique_code integer not null default 0,
+  total_paid integer not null,
+  status text not null check (status in ('PENDING', 'LUNAS')),
+  provider text not null default 'qris_dynamic',
+  provider_ref text,
+  qr_string text,
+  rrn_claim text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.owned_orders (
+  order_id text primary key,
+  user_id text not null references public.users(id) on delete cascade,
+  slug text not null,
+  remaining_quota integer not null default 3,
+  total_quota integer not null default 3,
+  config_json jsonb not null,
+  purchased_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.render_jobs (
+  id text primary key,
+  order_id text not null references public.owned_orders(order_id) on delete cascade,
+  user_id text not null references public.users(id) on delete cascade,
+  slug text not null,
+  preset_name text not null,
+  engine text not null,
+  resolution text not null,
+  fps_label text not null,
+  render_preset_id text not null,
+  test_clip boolean not null default false,
+  status text not null check (status in ('queued', 'rendering', 'completed', 'failed', 'cancelled')),
+  progress integer not null default 0,
+  stage text not null,
+  current_frame integer not null default 0,
+  total_frames integer not null default 0,
+  eta_sec integer not null default 0,
+  output_file text,
+  error_message text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz
+);
+
+create index if not exists idx_transactions_user on public.transactions(user_id);
+create index if not exists idx_owned_orders_user on public.owned_orders(user_id);
+create index if not exists idx_render_jobs_order on public.render_jobs(order_id);
+
+-- Public Storage bucket untuk hasil render MP4 (bisa di-autodelete tiap 48 jam via cron)
+insert into storage.buckets (id, name, public)
+values ('renders', 'renders', true)
+on conflict (id) do nothing;

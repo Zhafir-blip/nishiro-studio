@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: nishiro-studio
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.15.0"
+      - key: NODE_ENV
+        value: production
+      - key: PAYMENT_PROVIDER
+        value: qris_dynamic
+      - key: ALLOW_SANDBOX_CONFIRM
+        value: "false"
+      - key: RENDER_ENGINE
+        value: local
+      - key: GITHUB_REPO
+        value: Zhafir-blip/nishiro-studio
+      - key: GITHUB_WORKFLOW_ID
+        value: render-video.yml
+      - key: GITHUB_REF
+        value: main
+      - key: STATIC_QRIS_PAYLOAD
+        sync: false
+      - key: PUBLIC_API_ORIGIN
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: RENDER_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

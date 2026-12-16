@@ -1,0 +1,148 @@
+import { Router } from 'express';
+import {
+  PAYMENT_PROVIDER,
+  REMOTION_PROJECT_DIR,
+  RENDER_ENGINE,
+  TELEGRAM_BOT_TOKEN,
+  TELEGRAM_CHAT_ID,
+} from '../config';
+import { db, mapOwnedOrderRow, mapRenderJobRow, mapTransactionRow, settleTransactionAndUnlock } from '../db';
+import { requireAdmin } from '../middleware/auth';
+import { getConfiguredQrisMeta } from '../services/paymentGateway';
+import {
+  checkFfmpegAvailable,
+  ensureRemotionBundle,
+  getActiveRenderJobId,
+  isBundleReady,
+  isRemotionAvailable,
+} from '../services/renderWorker';
+
+export const adminRouter = Router();
+
+adminRouter.use(requireAdmin);
+
+adminRouter.get('/overview', async (_req, res) => {
+  const txRows = db
+    .prepare(
+      `SELECT t.*, u.name AS user_name, u.email AS user_email
+       FROM transactions t
+       JOIN users u ON u.id = t.user_id
+       ORDER BY t.created_at DESC
+       LIMIT 40`
+    )
+    .all();
+
+  const orderRows = db
+    .prepare(
+      `SELECT o.*, u.name AS user_name, u.email AS user_email
+       FROM owned_orders o
+       JOIN users u ON u.id = o.user_id
+       ORDER BY o.updated_at DESC
+       LIMIT 40`
+    )
+    .all();
+
+  const jobRows = db
+    .prepare(
+      `SELECT j.*, u.email AS user_email
+       FROM render_jobs j
+       JOIN users u ON u.id = j.user_id
+       ORDER BY j.created_at DESC
+       LIMIT 30`
+    )
+    .all();
+
+  const statsRow = db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status = 'LUNAS' THEN total_paid ELSE 0 END), 0) AS total_revenue,
+        COUNT(CASE WHEN status = 'LUNAS' THEN 1 END) AS paid_count
+       FROM transactions`
+    )
+    .get();
+
+  const userCountRow = db.prepare(`SELECT COUNT(*) AS cnt FROM users`).get();
+  const completedRendersRow = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM render_jobs WHERE status = 'completed'`)
+    .get();
+
+  const ffmpegAvailable = await checkFfmpegAvailable();
+  const qrisMeta = getConfiguredQrisMeta();
+
+  res.json({
+    kpis: {
+      totalRevenue: Number(statsRow?.total_revenue ?? 0),
+      paidTransactions: Number(statsRow?.paid_count ?? 0),
+      totalUsers: Number(userCountRow?.cnt ?? 0),
+      totalOwnedOrders: orderRows.length,
+      completedRenders: Number(completedRendersRow?.cnt ?? 0),
+    },
+    health: {
+      ok: true,
+      db: 'sqlite',
+      remotionAvailable: isRemotionAvailable(),
+      remotionProjectDir: REMOTION_PROJECT_DIR,
+      bundleReady: isBundleReady(),
+      ffmpegAvailable,
+      paymentProvider: PAYMENT_PROVIDER,
+      qrisMerchantName: qrisMeta.merchantName,
+      qrisNmid: qrisMeta.nmid,
+      renderEngine: RENDER_ENGINE,
+      telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID),
+      activeRenderJobId: getActiveRenderJobId(),
+    },
+    transactions: txRows.map((row) => ({
+      ...mapTransactionRow(row),
+      userName: String(row.user_name),
+      userEmail: String(row.user_email),
+    })),
+    ownedOrders: orderRows.map((row) => ({
+      ...mapOwnedOrderRow(row),
+      userName: String(row.user_name),
+      userEmail: String(row.user_email),
+    })),
+    renderJobs: jobRows.map((row) => ({
+      ...mapRenderJobRow(row),
+      userEmail: String(row.user_email),
+    })),
+  });
+});
+
+adminRouter.post('/transactions/:txId/approve', (req, res) => {
+  const settled = settleTransactionAndUnlock(req.params.txId);
+  if (!settled) {
+    res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    return;
+  }
+  res.json({ transaction: settled });
+});
+
+adminRouter.post('/orders/:orderId/grant-quota', (req, res) => {
+  const amount = Math.max(1, Math.min(50, Number(req.body?.amount ?? 5)));
+  const row = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(req.params.orderId);
+  if (!row) {
+    res.status(404).json({ error: 'Order tidak ditemukan.' });
+    return;
+  }
+
+  db.prepare(
+    `UPDATE owned_orders
+     SET remaining_quota = remaining_quota + ?, total_quota = total_quota + ?, updated_at = ?
+     WHERE order_id = ?`
+  ).run(amount, amount, new Date().toISOString(), req.params.orderId);
+
+  const updated = db.prepare('SELECT * FROM owned_orders WHERE order_id = ?').get(req.params.orderId)!;
+  res.json({ order: mapOwnedOrderRow(updated) });
+});
+
+adminRouter.post('/remotion/prebuild-bundle', async (req, res) => {
+  try {
+    const force = Boolean(req.body?.force);
+    await ensureRemotionBundle(force);
+    res.json({ ok: true, bundleReady: isBundleReady() });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal build Remotion bundle.',
+    });
+  }
+});

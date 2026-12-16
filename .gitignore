@@ -1,0 +1,17 @@
+node_modules/
+remotion-worker/node_modules/
+remotion-worker/out/
+remotion-worker/props.json
+dist/
+server/data/
+server/storage/
+.env
+.env.local
+.env.*.local
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

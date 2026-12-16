@@ -1,0 +1,169 @@
+import type {
+  BackendHealth,
+  DemoUser,
+  EditorConfigState,
+  OwnedOrder,
+  RenderJobRecord,
+  TransactionRecord,
+} from '../types/preset';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export interface AdminOverviewResponse {
+  kpis: {
+    totalRevenue: number;
+    paidTransactions: number;
+    totalUsers: number;
+    totalOwnedOrders: number;
+    completedRenders: number;
+  };
+  health: BackendHealth;
+  transactions: (TransactionRecord & { userName: string; userEmail: string })[];
+  ownedOrders: (OwnedOrder & { userName: string; userEmail: string })[];
+  renderJobs: (RenderJobRecord & { userEmail: string })[];
+}
+
+export const api = {
+  health: () => requestJson<BackendHealth>('/api/health'),
+
+  auth: {
+    me: () => requestJson<{ user: DemoUser | null }>('/api/auth/me'),
+    login: (email: string, password: string) =>
+      requestJson<{ user: DemoUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }),
+    register: (name: string, email: string, password: string) =>
+      requestJson<{ user: DemoUser }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, password }),
+      }),
+    demo: (account: 'user' | 'admin') =>
+      requestJson<{ user: DemoUser }>('/api/auth/demo', {
+        method: 'POST',
+        body: JSON.stringify({ account }),
+      }),
+    logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  },
+
+  payments: {
+    stats: () => requestJson<{ soldCounts: Record<string, number> }>('/api/payments/stats'),
+    orders: () =>
+      requestJson<{ ownedOrders: OwnedOrder[]; transactions: TransactionRecord[] }>(
+        '/api/payments/orders'
+      ),
+    createQris: (body: {
+      type: 'preset' | 'quota';
+      slugs?: string[];
+      promoCode?: string;
+      orderId?: string;
+    }) =>
+      requestJson<{
+        transaction: TransactionRecord;
+        qrImageUrl: string | null;
+        merchantName?: string | null;
+        nmid?: string | null;
+        allowSandboxConfirm?: boolean;
+      }>('/api/payments/qris', { method: 'POST', body: JSON.stringify(body) }),
+    getQrisStatus: (txId: string) =>
+      requestJson<{
+        transaction: TransactionRecord;
+        merchantName?: string | null;
+        nmid?: string | null;
+        allowSandboxConfirm?: boolean;
+      }>(`/api/payments/qris/${txId}`),
+    claimRrn: (txId: string, rrn: string) =>
+      requestJson<{ transaction: TransactionRecord }>(`/api/payments/qris/${txId}/claim-rrn`, {
+        method: 'POST',
+        body: JSON.stringify({ rrn }),
+      }),
+    confirmSandbox: (txId: string) =>
+      requestJson<{ transaction: TransactionRecord }>(
+        `/api/payments/qris/${txId}/confirm-sandbox`,
+        { method: 'POST' }
+      ),
+  },
+
+  cloud: {
+    saveConfig: (orderId: string, config: EditorConfigState) =>
+      requestJson<{ order: OwnedOrder }>('/api/cloud/save-config', {
+        method: 'POST',
+        body: JSON.stringify({ orderId, config }),
+      }),
+    uploadPhoto: (orderId: string, slotKey: string, file: File) => {
+      const fd = new FormData();
+      fd.append('orderId', orderId);
+      fd.append('slotKey', slotKey);
+      fd.append('file', file);
+      return requestJson<{ url: string; slotKey: string }>('/api/cloud/upload-photo', {
+        method: 'POST',
+        body: fd,
+      });
+    },
+    saveStickerMask: (orderId: string, slotKey: string, dataUrl: string) =>
+      requestJson<{ url: string; slotKey: string }>('/api/cloud/save-sticker-mask', {
+        method: 'POST',
+        body: JSON.stringify({ orderId, slotKey, dataUrl }),
+      }),
+    uploadAudio: (orderId: string, file: File) => {
+      const fd = new FormData();
+      fd.append('orderId', orderId);
+      fd.append('file', file);
+      return requestJson<{ url: string; fileName: string }>('/api/cloud/upload-audio', {
+        method: 'POST',
+        body: fd,
+      });
+    },
+    previewStill: (orderId: string, slug: string, timeSec: number, config: EditorConfigState) =>
+      requestJson<{ url: string; frame: number; engine: 'remotion' | 'client-live' }>(
+        '/api/cloud/preview-still',
+        {
+          method: 'POST',
+          body: JSON.stringify({ orderId, slug, timeSec, config }),
+        }
+      ),
+    startRender: (orderId: string, slug: string, config: EditorConfigState, testClip: boolean) =>
+      requestJson<{ job: RenderJobRecord }>('/api/cloud/render', {
+        method: 'POST',
+        body: JSON.stringify({ orderId, slug, config, testClip }),
+      }),
+    getJob: (jobId: string) => requestJson<{ job: RenderJobRecord }>(`/api/cloud/jobs/${jobId}`),
+    cancelJob: (jobId: string) =>
+      requestJson<{ job: RenderJobRecord }>(`/api/cloud/jobs/${jobId}/cancel`, {
+        method: 'POST',
+      }),
+  },
+
+  admin: {
+    overview: () => requestJson<AdminOverviewResponse>('/api/admin/overview'),
+    approveTx: (txId: string) =>
+      requestJson<{ transaction: TransactionRecord }>(`/api/admin/transactions/${txId}/approve`, {
+        method: 'POST',
+      }),
+    grantQuota: (orderId: string, amount = 5) =>
+      requestJson<{ order: OwnedOrder }>(`/api/admin/orders/${orderId}/grant-quota`, {
+        method: 'POST',
+        body: JSON.stringify({ amount }),
+      }),
+    prebuildBundle: (force = false) =>
+      requestJson<{ ok: boolean; bundleReady: boolean }>('/api/admin/remotion/prebuild-bundle', {
+        method: 'POST',
+        body: JSON.stringify({ force }),
+      }),
+  },
+};

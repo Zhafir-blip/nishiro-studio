@@ -1,0 +1,30 @@
+{
+  "name": "nishiro-remotion-worker",
+  "version": "1.0.0",
+  "description": "Portable Remotion Cloud Render Worker for NISHIRO STUDIO",
+  "private": true,
+  "scripts": {
+    "render": "remotion render",
+    "build": "remotion bundle",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.550",
+    "@remotion/google-fonts": "4.0.550",
+    "@remotion/media": "4.0.550",
+    "@remotion/media-utils": "4.0.550",
+    "@remotion/tailwind-v4": "4.0.550",
+    "@remotion/transitions": "4.0.550",
+    "lucide-react": "^0.511.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.550",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/web": "^0.0.166",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.8.0"
+  }
+}

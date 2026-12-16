@@ -1,0 +1,144 @@
+name: Render Video Remotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Render job ID
+        required: true
+        type: string
+      composition_id:
+        description: Remotion composition ID
+        required: true
+        default: TehHijauEdit
+        type: string
+      props_json:
+        description: JSON props string for Remotion
+        required: true
+        default: '{}'
+        type: string
+      total_frames:
+        description: Total frames to render
+        required: false
+        default: '1200'
+        type: string
+      fps:
+        description: Frames per second
+        required: false
+        default: '60'
+        type: string
+      webhook_url:
+        description: NISHIRO STUDIO completion webhook URL
+        required: false
+        default: ''
+        type: string
+      webhook_secret:
+        description: Webhook verification secret
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  render-mp4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install remotion-worker dependencies
+        working-directory: remotion-worker
+        run: npm install --no-audit --no-fund
+
+      - name: Ensure Chromium browser for Remotion
+        working-directory: remotion-worker
+        run: npx remotion browser ensure
+
+      - name: Write props.json
+        working-directory: remotion-worker
+        env:
+          PROPS_JSON: ${{ inputs.props_json }}
+        run: |
+          mkdir -p out
+          printf '%s' "$PROPS_JSON" > props.json
+
+      - name: Render MP4 with Remotion
+        id: render
+        working-directory: remotion-worker
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          COMP_ID: ${{ inputs.composition_id }}
+          TOTAL_FRAMES: ${{ inputs.total_frames }}
+        run: |
+          END_FRAME=$((TOTAL_FRAMES - 1))
+          if [ "$END_FRAME" -lt 1 ]; then
+            END_FRAME=299
+          fi
+          OUT_FILE="out/${JOB_ID}.mp4"
+          npx remotion render src/index.ts "$COMP_ID" "$OUT_FILE" \
+            --props=./props.json \
+            --frames="0-${END_FRAME}" \
+            --codec=h264 \
+            --crf=18 \
+            --gl=swangle
+          echo "out_file=remotion-worker/${OUT_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload MP4 to Supabase Storage (if configured)
+        id: upload_supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "Supabase secrets not configured; skipping Storage upload (backup artifact will still upload)."
+            exit 0
+          fi
+          FILE_PATH="remotion-worker/out/${JOB_ID}.mp4"
+          TARGET_PATH="${SUPABASE_URL%/}/storage/v1/object/renders/${JOB_ID}.mp4"
+          curl --fail-with-body -sS -X POST "$TARGET_PATH" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Content-Type: video/mp4" \
+            -H "x-upsert: true" \
+            --data-binary "@${FILE_PATH}"
+          VIDEO_URL="${SUPABASE_URL%/}/storage/v1/object/public/renders/${JOB_ID}.mp4"
+          echo "video_url=${VIDEO_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload MP4 backup artifact (7 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-${{ inputs.job_id }}
+          path: remotion-worker/out/${{ inputs.job_id }}.mp4
+          retention-days: 7
+
+      - name: Notify NISHIRO STUDIO webhook (success)
+        if: ${{ inputs.webhook_url != '' }}
+        env:
+          WEBHOOK_URL: ${{ inputs.webhook_url }}
+          WEBHOOK_SECRET: ${{ inputs.webhook_secret }}
+          JOB_ID: ${{ inputs.job_id }}
+          VIDEO_URL: ${{ steps.upload_supabase.outputs.video_url }}
+        run: |
+          FINAL_URL="${VIDEO_URL:-https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}}"
+          curl --fail-with-body -sS -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
+            -d "{\"jobId\":\"${JOB_ID}\",\"status\":\"completed\",\"videoUrl\":\"${FINAL_URL}\"}"
+
+      - name: Notify NISHIRO STUDIO webhook (failure)
+        if: ${{ failure() && inputs.webhook_url != '' }}
+        env:
+          WEBHOOK_URL: ${{ inputs.webhook_url }}
+          WEBHOOK_SECRET: ${{ inputs.webhook_secret }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          curl -sS -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "x-webhook-secret: ${WEBHOOK_SECRET}" \
+            -d "{\"jobId\":\"${JOB_ID}\",\"status\":\"failed\",\"errorMessage\":\"GitHub Actions render job failed. Check Actions log.\"}" || true
