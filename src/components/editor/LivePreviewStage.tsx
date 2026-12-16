@@ -46,6 +46,126 @@ export const LivePreviewStage: React.FC<LivePreviewStageProps> = ({
 
   // Render tailored composition preview per preset family
   const renderComposition = () => {
+    if (offer.slug === 'her-paper-editorial') {
+      const accent = config.colors.accentColor || '#D63329';
+      const headline = config.texts.headline || 'Happy Birthday,';
+      const recipient = config.texts.recipientName || 'Someone Special';
+      const dateStamp = config.texts.dateStamp || '12 · 17 · 26';
+      const msg = config.texts.closingMessage || '';
+      const code = activeScene?.code ?? 'CH-01';
+      const isDark = code === 'CH-04' || code === 'CH-05';
+      const isGallery = code === 'CH-03';
+      const isFinale = code === 'CH-06';
+
+      const mainPhotoKey =
+        code === 'CH-01'
+          ? 'photo01'
+          : code === 'CH-02'
+            ? 'photo02'
+            : code === 'CH-04'
+              ? 'photo06'
+              : code === 'CH-05'
+                ? 'photo07'
+                : 'photo09';
+
+      return (
+        <div
+          className="relative flex h-full w-full flex-col justify-between overflow-hidden p-4 transition-colors duration-300"
+          style={{
+            backgroundColor: isDark ? '#18181A' : '#F6F4EE',
+            backgroundImage: isDark
+              ? 'linear-gradient(to right, rgba(246,244,238,0.065) 1px, transparent 1px), linear-gradient(to bottom, rgba(246,244,238,0.065) 1px, transparent 1px)'
+              : 'linear-gradient(to right, rgba(22,22,24,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(22,22,24,0.055) 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+            color: isDark ? '#F6F4EE' : '#18191B',
+          }}
+        >
+          <div className="flex items-center justify-between font-mono-tech text-[9px] font-bold tracking-widest uppercase">
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
+              <span>{code} — {activeScene?.label}</span>
+            </span>
+            <span style={{ color: accent }}>{dateStamp}</span>
+          </div>
+
+          <div className="my-auto flex flex-col items-center gap-2.5">
+            {isGallery ? (
+              <div className="grid w-full grid-cols-3 gap-1.5">
+                {(['photo03', 'photo04', 'photo05'] as const).map((k, idx) => (
+                  <div
+                    key={k}
+                    className={`bg-white p-1 pb-2.5 shadow-md ${
+                      idx === 1 ? '-rotate-2 scale-105' : idx === 0 ? 'rotate-2' : '-rotate-1'
+                    }`}
+                  >
+                    <div className="aspect-[3/4] overflow-hidden bg-[#18191B]">
+                      <img src={getSlotSrc(k, firstImg)} alt={k} className="h-full w-full object-cover" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : isFinale ? (
+              <>
+                <div className="text-center leading-tight">
+                  <p className="font-serif text-sm italic opacity-85">{headline}</p>
+                  <p className="font-display text-lg font-bold tracking-tight" style={{ color: accent }}>
+                    {recipient}
+                  </p>
+                </div>
+                <div className="relative w-32 -rotate-2 bg-white p-1.5 pb-4 shadow-lg">
+                  <div className="aspect-square overflow-hidden bg-[#18191B]">
+                    <img
+                      src={getSlotSrc('photo09', firstImg)}
+                      alt={recipient}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <span
+                    className="absolute -right-2 bottom-1.5 rotate-3 rounded border px-1.5 py-0.5 font-mono-tech text-[7px] font-bold bg-white/95"
+                    style={{ borderColor: accent, color: accent }}
+                  >
+                    FOUND YOU
+                  </span>
+                </div>
+                {msg && (
+                  <p className="max-w-[215px] rounded border border-current/15 bg-white/80 px-2.5 py-1.5 text-center text-[9px] leading-snug text-[#18191B]">
+                    “{msg.slice(0, 110)}{msg.length > 110 ? '...' : ''}”
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="relative w-40 -rotate-1 bg-white p-2 pb-5 shadow-xl">
+                  <div className="aspect-square overflow-hidden bg-[#18191B]">
+                    <img
+                      src={getSlotSrc(mainPhotoKey, firstImg)}
+                      alt={mainPhotoKey}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between font-mono-tech text-[8px] text-[#585A60]">
+                    <span className="italic font-serif text-[#18191B]">{activeScene?.label}</span>
+                    <span style={{ color: accent }}>{mainPhotoKey.toUpperCase()}</span>
+                  </div>
+                </div>
+                <span
+                  className="rounded px-2 py-0.5 font-mono-tech text-[9px] font-bold text-white"
+                  style={{ backgroundColor: accent }}
+                >
+                  {recipient}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-current/15 pt-2 font-mono-tech text-[9px] opacity-75">
+            <span className="truncate max-w-[140px]">{config.audioFileName}</span>
+            <span>65s · 60 FPS</span>
+          </div>
+        </div>
+      );
+    }
+
     if (offer.slug === 'her-minimalist-sky') {
       const name = config.texts.recipientName || 'Nama Pasangan';
       const dateStr = config.texts.birthdayDate || '01 JANUARI 2027';

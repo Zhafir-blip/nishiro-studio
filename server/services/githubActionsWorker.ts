@@ -12,6 +12,7 @@ import { updateCloudRenderJob } from './cloudRenderStore';
 export async function dispatchGithubActionsRender(params: {
   jobId: string;
   slug: string;
+  remotionId?: string;
   config: EditorConfigState;
   totalFrames: number;
   fps: number;
@@ -22,7 +23,7 @@ export async function dispatchGithubActionsRender(params: {
     originOverride?: string
   ) => Record<string, unknown>;
 }): Promise<void> {
-  const { jobId, slug, config, totalFrames, fps, testClip, buildPropsFn } = params;
+  const { jobId, slug, remotionId, config, totalFrames, fps, testClip, buildPropsFn } = params;
 
   const markFailed = async (reason: string) => {
     await updateCloudRenderJob(jobId, {
@@ -38,16 +39,18 @@ export async function dispatchGithubActionsRender(params: {
     return;
   }
 
-  // Portable cloud worker currently hosts TehHijauEdit composition
-  const compositionId = 'TehHijauEdit';
-  const props = buildPropsFn(slug === 'teh-hijau-edit' ? slug : 'teh-hijau-edit', config, PUBLIC_API_ORIGIN);
+  const isHerPaper = slug === 'her-paper-editorial' || remotionId === 'HerPaperPreset';
+  const compositionId = isHerPaper ? 'HerPaperPreset' : 'TehHijauEdit';
+  const targetSlug = isHerPaper ? 'her-paper-editorial' : 'teh-hijau-edit';
+  const props = buildPropsFn(targetSlug, config, PUBLIC_API_ORIGIN);
   const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, '')}/api/cloud/webhook/render-complete`;
+  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : 150;
 
   await updateCloudRenderJob(jobId, {
     status: 'rendering',
     progress: 12,
     stage: 'Mengirim job ke GitHub Actions cloud worker...',
-    etaSec: testClip ? 75 : 150,
+    etaSec: estTotalSec,
   });
 
   try {
@@ -88,7 +91,7 @@ export async function dispatchGithubActionsRender(params: {
       status: 'rendering',
       progress: 28,
       stage: 'GitHub Actions Ubuntu worker sedang menyiapkan Chromium & merender MP4...',
-      etaSec: testClip ? 65 : 135,
+      etaSec: testClip ? 65 : isHerPaper ? 390 : 135,
     });
   } catch (err) {
     await markFailed(err instanceof Error ? err.message : 'Gagal menghubungi GitHub Actions API.');

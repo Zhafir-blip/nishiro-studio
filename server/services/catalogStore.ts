@@ -389,7 +389,7 @@ export async function uploadPresetMedia(
           'x-upsert': 'true',
         }),
         body: new Uint8Array(buffer),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(120000),
       }
     );
     if (!resp.ok) {
@@ -431,7 +431,7 @@ export async function uploadOrderMedia(
           'x-upsert': 'true',
         }),
         body: new Uint8Array(buffer),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(120000),
       }
     );
     if (!resp.ok) {

@@ -285,6 +285,7 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
     const jobId = `job_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const now = new Date().toISOString();
 
+    const isLongComposition = totalFrames > 2000;
     const createdJob = await createCloudRenderJob({
       id: jobId,
       orderId,
@@ -297,7 +298,15 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
       renderPresetId: activeConfig.renderPresetId || '1080p60',
       testClip,
       totalFrames,
-      etaSec: isCloudWorker ? (testClip ? 85 : 165) : testClip ? 20 : 60,
+      etaSec: isCloudWorker
+        ? testClip
+          ? 85
+          : isLongComposition
+            ? 420
+            : 165
+        : testClip
+          ? 20
+          : 60,
       stage: isCloudWorker
         ? 'Menghubungkan ke server render cloud GitHub Actions...'
         : 'Menunggu antrean worker...',
@@ -308,6 +317,7 @@ cloudRouter.post('/render', requireAuth, async (req, res) => {
       await dispatchGithubActionsRender({
         jobId,
         slug,
+        remotionId: offer.remotionId,
         config: activeConfig,
         totalFrames,
         fps: offer.fps,

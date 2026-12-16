@@ -31,6 +31,77 @@ const STANDARD_EXPORT_PRESETS: RenderPresetOption[] = [
 ];
 
 export const TEMPLATE_SCHEMAS: Record<string, TemplateSchema> = {
+  'her-paper-editorial': {
+    slug: 'her-paper-editorial',
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: 'photo01', label: 'Foto 01 — Amplop & Polaroid Pembuka', hint: 'Muncul dari amplop kertas di babak 1 & kolase finale', supportsCrop: true, defaultCrop: 'top' },
+      { key: 'photo02', label: 'Foto 02 — Torn Paper Sanctuary', hint: 'Babak 2 sobekan kertas vertikal & kolase finale', supportsCrop: true, defaultCrop: 'top' },
+      { key: 'photo03', label: 'Foto 03 — X-Tape Gallery 01', hint: 'Babak 3 foto pertama dengan selotip kertas', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo04', label: 'Foto 04 — X-Tape Gallery 02', hint: 'Babak 3 foto kedua dengan selotip kertas', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo05', label: 'Foto 05 — X-Tape Lock 03', hint: 'Babak 3 penutup galeri X-Tape', supportsCrop: true, defaultCrop: 'top' },
+      { key: 'photo06', label: 'Foto 06 — Paper Heart Alive', hint: 'Babak 4 kertas arang & hati kertas hidup kembali', supportsCrop: true, defaultCrop: 'top' },
+      { key: 'photo07', label: 'Foto 07 — Scorched Puzzle', hint: 'Babak 5 efek tepi kertas terbakar & puzzle magnet', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo08', label: 'Foto 08 — Pop-Up Spread Kiri', hint: 'Babak 6 halaman pop-up editorial finale', supportsCrop: true, defaultCrop: 'top' },
+      { key: 'photo09', label: 'Foto 09 — Pop-Up Spread Utama', hint: 'Babak 6 foto puncak kartu ucapan finale', supportsCrop: true, defaultCrop: 'top' },
+    ],
+    textFields: [
+      { key: 'headline', label: 'Judul Pembuka Finale', placeholder: 'Happy Birthday,', type: 'text', maxLength: 32, group: 'Kartu Editorial Finale' },
+      { key: 'recipientName', label: 'Nama Penerima / Judul Utama', placeholder: 'Someone Special', type: 'text', maxLength: 36, group: 'Kartu Editorial Finale' },
+      { key: 'dateStamp', label: 'Stempel Tanggal Arsip', placeholder: '12 · 17 · 26', type: 'text', maxLength: 24, group: 'Kartu Editorial Finale' },
+      { key: 'closingMessage', label: 'Pesan Penutup Surat Kertas', placeholder: 'Tulis pesan hangat di halaman pop-up terakhir...', type: 'textarea', maxLength: 260, group: 'Kartu Editorial Finale' },
+    ],
+    colorFields: [
+      {
+        key: 'accentColor',
+        label: 'Warna Tinta Stempel & Aksen',
+        swatches: ['#D63329', '#1E3A5F', '#6A9E5B', '#B45309', '#18191B'],
+      },
+    ],
+    scenes: [
+      { id: 'hp1', code: 'CH-01', label: 'Origami Map', timeSec: 0.0, description: 'Peta kertas katun, pesawat origami, & amplop polaroid' },
+      { id: 'hp2', code: 'CH-02', label: 'Paper Sanctuary', timeSec: 7.0, description: 'Kertas kusut membuka polaroid sobekan vertikal' },
+      { id: 'hp3', code: 'CH-03', label: 'X-Tape Gallery', timeSec: 13.2, description: 'Sobekan kertas kelopak & galeri 3 foto selotip X-Tape' },
+      { id: 'hp4', code: 'CH-04', label: 'Paper Heart', timeSec: 26.8, description: 'Kertas arang gelap & hati paper-cut yang kembali hidup' },
+      { id: 'hp5', code: 'CH-05', label: 'Burn & Puzzle', timeSec: 39.8, description: 'Efek tepi kertas hangus & kepingan puzzle menyatu' },
+      { id: 'hp6', code: 'CH-06', label: 'Pop-Up Finale', timeSec: 51.0, description: 'Bunga kering, burung origami, & kartu ucapan editorial' },
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo01: '/samples/paper-preset/tpl_01.jpg',
+        photo02: '/samples/paper-preset/tpl_02.jpg',
+        photo03: '/samples/paper-preset/tpl_03.jpg',
+        photo04: '/samples/paper-preset/tpl_04.jpg',
+        photo05: '/samples/paper-preset/tpl_05.jpg',
+        photo06: '/samples/paper-preset/tpl_06.jpg',
+        photo07: '/samples/paper-preset/tpl_07.jpg',
+        photo08: '/samples/paper-preset/tpl_08.jpg',
+        photo09: '/samples/paper-preset/tpl_09.jpg',
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        headline: 'Happy Birthday,',
+        recipientName: 'Someone Special',
+        dateStamp: '12 · 17 · 26',
+        closingMessage:
+          'I never really knew what I was looking for—until I found you. Thank you for being my favorite chapter, my calm, and my home.',
+      },
+      colors: {
+        accentColor: '#D63329',
+      },
+      audioUrl: '/samples/audio/her-paper-65s.mp3',
+      audioFileName: 'her-paper-65s.mp3 (Bawaan)',
+      audioStartSec: 0,
+      renderPresetId: '1080p60',
+      selectedAspect: '9:16',
+      stickerMode: 'rounded',
+      stickerFraming: 'upper',
+      calendarDay: 17,
+    },
+  },
+
   'her-minimalist-sky': {
     slug: 'her-minimalist-sky',
     tabs: BASE_TABS,

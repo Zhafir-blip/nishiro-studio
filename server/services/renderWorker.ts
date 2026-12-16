@@ -24,6 +24,7 @@ import { db } from '../db';
 
 export const REMOTION_SLUGS = new Set([
   'teh-hijau-edit',
+  'her-paper-editorial',
   'her-minimalist-sky',
   'her-wrapped-birthday',
 ]);
@@ -192,6 +193,36 @@ export function buildRemotionProps(
       matchaColor: config.colors.matchaColor ?? defColors.matchaColor ?? '#6A9E5B',
       creamBg: config.colors.creamBg ?? defColors.creamBg ?? '#FAF6EE',
       stampColor: config.colors.stampColor ?? defColors.stampColor ?? '#E04F3E',
+      ...(customAudio ? { audioUrl: customAudio } : {}),
+    };
+  }
+
+  if (slug === 'her-paper-editorial') {
+    const customAudio =
+      config.audioUrl && /^https?:\/\//i.test(config.audioUrl)
+        ? config.audioUrl
+        : config.audioUrl && config.audioUrl.startsWith('/storage/')
+          ? resolveMediaUrlForRemotion(config.audioUrl, originOverride)
+          : undefined;
+
+    return {
+      accentColor: config.colors.accentColor ?? defColors.accentColor ?? '#D63329',
+      headline: config.texts.headline ?? defTexts.headline ?? 'Happy Birthday,',
+      recipientName: config.texts.recipientName ?? defTexts.recipientName ?? 'Someone Special',
+      dateStamp: config.texts.dateStamp ?? defTexts.dateStamp ?? '12 · 17 · 26',
+      closingMessage:
+        config.texts.closingMessage ??
+        defTexts.closingMessage ??
+        'I never really knew what I was looking for—until I found you. Thank you for being my favorite chapter, my calm, and my home.',
+      photo01: pickMedia('photo01'),
+      photo02: pickMedia('photo02'),
+      photo03: pickMedia('photo03'),
+      photo04: pickMedia('photo04'),
+      photo05: pickMedia('photo05'),
+      photo06: pickMedia('photo06'),
+      photo07: pickMedia('photo07'),
+      photo08: pickMedia('photo08'),
+      photo09: pickMedia('photo09'),
       ...(customAudio ? { audioUrl: customAudio } : {}),
     };
   }

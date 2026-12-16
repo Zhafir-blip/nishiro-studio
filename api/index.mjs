@@ -299,6 +299,75 @@ var STANDARD_EXPORT_PRESETS = [
   }
 ];
 var TEMPLATE_SCHEMAS = {
+  "her-paper-editorial": {
+    slug: "her-paper-editorial",
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "photo01", label: "Foto 01 \u2014 Amplop & Polaroid Pembuka", hint: "Muncul dari amplop kertas di babak 1 & kolase finale", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo02", label: "Foto 02 \u2014 Torn Paper Sanctuary", hint: "Babak 2 sobekan kertas vertikal & kolase finale", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo03", label: "Foto 03 \u2014 X-Tape Gallery 01", hint: "Babak 3 foto pertama dengan selotip kertas", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo04", label: "Foto 04 \u2014 X-Tape Gallery 02", hint: "Babak 3 foto kedua dengan selotip kertas", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo05", label: "Foto 05 \u2014 X-Tape Lock 03", hint: "Babak 3 penutup galeri X-Tape", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo06", label: "Foto 06 \u2014 Paper Heart Alive", hint: "Babak 4 kertas arang & hati kertas hidup kembali", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo07", label: "Foto 07 \u2014 Scorched Puzzle", hint: "Babak 5 efek tepi kertas terbakar & puzzle magnet", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo08", label: "Foto 08 \u2014 Pop-Up Spread Kiri", hint: "Babak 6 halaman pop-up editorial finale", supportsCrop: true, defaultCrop: "top" },
+      { key: "photo09", label: "Foto 09 \u2014 Pop-Up Spread Utama", hint: "Babak 6 foto puncak kartu ucapan finale", supportsCrop: true, defaultCrop: "top" }
+    ],
+    textFields: [
+      { key: "headline", label: "Judul Pembuka Finale", placeholder: "Happy Birthday,", type: "text", maxLength: 32, group: "Kartu Editorial Finale" },
+      { key: "recipientName", label: "Nama Penerima / Judul Utama", placeholder: "Someone Special", type: "text", maxLength: 36, group: "Kartu Editorial Finale" },
+      { key: "dateStamp", label: "Stempel Tanggal Arsip", placeholder: "12 \xB7 17 \xB7 26", type: "text", maxLength: 24, group: "Kartu Editorial Finale" },
+      { key: "closingMessage", label: "Pesan Penutup Surat Kertas", placeholder: "Tulis pesan hangat di halaman pop-up terakhir...", type: "textarea", maxLength: 260, group: "Kartu Editorial Finale" }
+    ],
+    colorFields: [
+      {
+        key: "accentColor",
+        label: "Warna Tinta Stempel & Aksen",
+        swatches: ["#D63329", "#1E3A5F", "#6A9E5B", "#B45309", "#18191B"]
+      }
+    ],
+    scenes: [
+      { id: "hp1", code: "CH-01", label: "Origami Map", timeSec: 0, description: "Peta kertas katun, pesawat origami, & amplop polaroid" },
+      { id: "hp2", code: "CH-02", label: "Paper Sanctuary", timeSec: 7, description: "Kertas kusut membuka polaroid sobekan vertikal" },
+      { id: "hp3", code: "CH-03", label: "X-Tape Gallery", timeSec: 13.2, description: "Sobekan kertas kelopak & galeri 3 foto selotip X-Tape" },
+      { id: "hp4", code: "CH-04", label: "Paper Heart", timeSec: 26.8, description: "Kertas arang gelap & hati paper-cut yang kembali hidup" },
+      { id: "hp5", code: "CH-05", label: "Burn & Puzzle", timeSec: 39.8, description: "Efek tepi kertas hangus & kepingan puzzle menyatu" },
+      { id: "hp6", code: "CH-06", label: "Pop-Up Finale", timeSec: 51, description: "Bunga kering, burung origami, & kartu ucapan editorial" }
+    ],
+    renderPresets: STANDARD_EXPORT_PRESETS,
+    defaults: {
+      media: {
+        photo01: "/samples/paper-preset/tpl_01.jpg",
+        photo02: "/samples/paper-preset/tpl_02.jpg",
+        photo03: "/samples/paper-preset/tpl_03.jpg",
+        photo04: "/samples/paper-preset/tpl_04.jpg",
+        photo05: "/samples/paper-preset/tpl_05.jpg",
+        photo06: "/samples/paper-preset/tpl_06.jpg",
+        photo07: "/samples/paper-preset/tpl_07.jpg",
+        photo08: "/samples/paper-preset/tpl_08.jpg",
+        photo09: "/samples/paper-preset/tpl_09.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        headline: "Happy Birthday,",
+        recipientName: "Someone Special",
+        dateStamp: "12 \xB7 17 \xB7 26",
+        closingMessage: "I never really knew what I was looking for\u2014until I found you. Thank you for being my favorite chapter, my calm, and my home."
+      },
+      colors: {
+        accentColor: "#D63329"
+      },
+      audioUrl: "/samples/audio/her-paper-65s.mp3",
+      audioFileName: "her-paper-65s.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080p60",
+      selectedAspect: "9:16",
+      stickerMode: "rounded",
+      stickerFraming: "upper",
+      calendarDay: 17
+    }
+  },
   "her-minimalist-sky": {
     slug: "her-minimalist-sky",
     tabs: BASE_TABS,
@@ -1287,7 +1356,7 @@ async function uploadPresetMedia(originalName, contentType, buffer) {
           "x-upsert": "true"
         }),
         body: new Uint8Array(buffer),
-        signal: AbortSignal.timeout(2e4)
+        signal: AbortSignal.timeout(12e4)
       }
     );
     if (!resp.ok) {
@@ -1320,7 +1389,7 @@ async function uploadOrderMedia(orderId, folder, originalName, contentType, buff
           "x-upsert": "true"
         }),
         body: new Uint8Array(buffer),
-        signal: AbortSignal.timeout(2e4)
+        signal: AbortSignal.timeout(12e4)
       }
     );
     if (!resp.ok) {
@@ -2802,6 +2871,7 @@ import fs3 from "node:fs";
 import path4 from "node:path";
 var REMOTION_SLUGS = /* @__PURE__ */ new Set([
   "teh-hijau-edit",
+  "her-paper-editorial",
   "her-minimalist-sky",
   "her-wrapped-birthday"
 ]);
@@ -2932,6 +3002,26 @@ function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
       matchaColor: config.colors.matchaColor ?? defColors.matchaColor ?? "#6A9E5B",
       creamBg: config.colors.creamBg ?? defColors.creamBg ?? "#FAF6EE",
       stampColor: config.colors.stampColor ?? defColors.stampColor ?? "#E04F3E",
+      ...customAudio ? { audioUrl: customAudio } : {}
+    };
+  }
+  if (slug === "her-paper-editorial") {
+    const customAudio = config.audioUrl && /^https?:\/\//i.test(config.audioUrl) ? config.audioUrl : config.audioUrl && config.audioUrl.startsWith("/storage/") ? resolveMediaUrlForRemotion(config.audioUrl, originOverride) : void 0;
+    return {
+      accentColor: config.colors.accentColor ?? defColors.accentColor ?? "#D63329",
+      headline: config.texts.headline ?? defTexts.headline ?? "Happy Birthday,",
+      recipientName: config.texts.recipientName ?? defTexts.recipientName ?? "Someone Special",
+      dateStamp: config.texts.dateStamp ?? defTexts.dateStamp ?? "12 \xB7 17 \xB7 26",
+      closingMessage: config.texts.closingMessage ?? defTexts.closingMessage ?? "I never really knew what I was looking for\u2014until I found you. Thank you for being my favorite chapter, my calm, and my home.",
+      photo01: pickMedia("photo01"),
+      photo02: pickMedia("photo02"),
+      photo03: pickMedia("photo03"),
+      photo04: pickMedia("photo04"),
+      photo05: pickMedia("photo05"),
+      photo06: pickMedia("photo06"),
+      photo07: pickMedia("photo07"),
+      photo08: pickMedia("photo08"),
+      photo09: pickMedia("photo09"),
       ...customAudio ? { audioUrl: customAudio } : {}
     };
   }
@@ -3882,7 +3972,7 @@ import multer2 from "multer";
 
 // server/services/githubActionsWorker.ts
 async function dispatchGithubActionsRender(params) {
-  const { jobId, slug, config, totalFrames, fps, testClip, buildPropsFn } = params;
+  const { jobId, slug, remotionId, config, totalFrames, fps, testClip, buildPropsFn } = params;
   const markFailed = async (reason) => {
     await updateCloudRenderJob(jobId, {
       status: "failed",
@@ -3895,14 +3985,17 @@ async function dispatchGithubActionsRender(params) {
     await markFailed("GITHUB_TOKEN atau GITHUB_REPO belum diisi di environment server.");
     return;
   }
-  const compositionId = "TehHijauEdit";
-  const props = buildPropsFn(slug === "teh-hijau-edit" ? slug : "teh-hijau-edit", config, PUBLIC_API_ORIGIN);
+  const isHerPaper = slug === "her-paper-editorial" || remotionId === "HerPaperPreset";
+  const compositionId = isHerPaper ? "HerPaperPreset" : "TehHijauEdit";
+  const targetSlug = isHerPaper ? "her-paper-editorial" : "teh-hijau-edit";
+  const props = buildPropsFn(targetSlug, config, PUBLIC_API_ORIGIN);
   const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, "")}/api/cloud/webhook/render-complete`;
+  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : 150;
   await updateCloudRenderJob(jobId, {
     status: "rendering",
     progress: 12,
     stage: "Mengirim job ke GitHub Actions cloud worker...",
-    etaSec: testClip ? 75 : 150
+    etaSec: estTotalSec
   });
   try {
     const res = await fetch(
@@ -3940,7 +4033,7 @@ async function dispatchGithubActionsRender(params) {
       status: "rendering",
       progress: 28,
       stage: "GitHub Actions Ubuntu worker sedang menyiapkan Chromium & merender MP4...",
-      etaSec: testClip ? 65 : 135
+      etaSec: testClip ? 65 : isHerPaper ? 390 : 135
     });
   } catch (err) {
     await markFailed(err instanceof Error ? err.message : "Gagal menghubungi GitHub Actions API.");
@@ -4151,6 +4244,7 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
     const fpsLabel = chosenPreset?.fpsLabel ?? `${offer.fps} FPS`;
     const jobId = `job_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`;
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const isLongComposition = totalFrames > 2e3;
     const createdJob = await createCloudRenderJob({
       id: jobId,
       orderId,
@@ -4163,7 +4257,7 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
       renderPresetId: activeConfig.renderPresetId || "1080p60",
       testClip,
       totalFrames,
-      etaSec: isCloudWorker ? testClip ? 85 : 165 : testClip ? 20 : 60,
+      etaSec: isCloudWorker ? testClip ? 85 : isLongComposition ? 420 : 165 : testClip ? 20 : 60,
       stage: isCloudWorker ? "Menghubungkan ke server render cloud GitHub Actions..." : "Menunggu antrean worker...",
       createdAt: now
     });
@@ -4171,6 +4265,7 @@ cloudRouter.post("/render", requireAuth, async (req, res) => {
       await dispatchGithubActionsRender({
         jobId,
         slug,
+        remotionId: offer.remotionId,
         config: activeConfig,
         totalFrames,
         fps: offer.fps,
