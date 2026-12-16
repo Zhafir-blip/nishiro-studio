@@ -231,9 +231,46 @@ export async function upsertCatalogPreset(offer: TemplateOffer): Promise<Templat
 }
 
 export async function deleteCatalogPreset(slug: string): Promise<void> {
+  const builtIn = TEMPLATE_CATALOG.find((item) => item.slug === slug);
+  const now = new Date().toISOString();
+
+  if (builtIn) {
+    // Mark built-in preset as deleted so listCatalog() permanently hides it
+    db.prepare(
+      `INSERT INTO catalog_presets (slug, data_json, is_deleted, updated_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(slug) DO UPDATE SET data_json = excluded.data_json, is_deleted = 1, updated_at = excluded.updated_at`
+    ).run(slug, JSON.stringify(builtIn), now);
+
+    if (isSupabaseConfigured()) {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/catalog_presets?on_conflict=slug`,
+        {
+          method: 'POST',
+          headers: supabaseHeaders({
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=representation',
+          }),
+          body: JSON.stringify({
+            slug,
+            data_json: builtIn,
+            is_deleted: true,
+            updated_at: now,
+          }),
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+      if (!resp.ok) {
+        const txt = await resp.text().catch(() => '');
+        throw new Error(`Gagal menghapus preset di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+      }
+    }
+    return;
+  }
+
   db.prepare('DELETE FROM catalog_presets WHERE slug = ?').run(slug);
   if (isSupabaseConfigured()) {
-    await fetch(
+    const resp = await fetch(
       `${SUPABASE_URL}/rest/v1/catalog_presets?slug=eq.${encodeURIComponent(slug)}`,
       {
         method: 'DELETE',
@@ -241,7 +278,30 @@ export async function deleteCatalogPreset(slug: string): Promise<void> {
         signal: AbortSignal.timeout(8000),
       }
     );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`Gagal menghapus preset kustom di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
   }
+}
+
+export async function restoreBuiltInPresets(): Promise<TemplateOffer[]> {
+  db.prepare('DELETE FROM catalog_presets WHERE is_deleted = 1').run();
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true`,
+      {
+        method: 'DELETE',
+        headers: supabaseHeaders(),
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`Gagal memulihkan preset di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+  }
+  return listCatalog();
 }
 
 function buildSafeObjectName(originalName: string): string {

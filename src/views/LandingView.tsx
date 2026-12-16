@@ -80,7 +80,7 @@ const FAQ_ITEMS = [
 ];
 
 export const LandingView: React.FC<LandingViewProps> = ({ catalog, onNavigate }) => {
-  const activeCatalog = catalog && catalog.length > 0 ? catalog : TEMPLATE_CATALOG;
+  const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
   const firstOffer =
     activeCatalog.find((o) => o.slug === 'teh-hijau-edit') ?? activeCatalog[0];
 

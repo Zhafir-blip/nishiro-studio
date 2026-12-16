@@ -1216,9 +1216,42 @@ async function upsertCatalogPreset(offer) {
   return offer;
 }
 async function deleteCatalogPreset(slug) {
+  const builtIn = TEMPLATE_CATALOG.find((item) => item.slug === slug);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (builtIn) {
+    db.prepare(
+      `INSERT INTO catalog_presets (slug, data_json, is_deleted, updated_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(slug) DO UPDATE SET data_json = excluded.data_json, is_deleted = 1, updated_at = excluded.updated_at`
+    ).run(slug, JSON.stringify(builtIn), now);
+    if (isSupabaseConfigured()) {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/catalog_presets?on_conflict=slug`,
+        {
+          method: "POST",
+          headers: supabaseHeaders({
+            "Content-Type": "application/json",
+            Prefer: "resolution=merge-duplicates,return=representation"
+          }),
+          body: JSON.stringify({
+            slug,
+            data_json: builtIn,
+            is_deleted: true,
+            updated_at: now
+          }),
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+      if (!resp.ok) {
+        const txt = await resp.text().catch(() => "");
+        throw new Error(`Gagal menghapus preset di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+      }
+    }
+    return;
+  }
   db.prepare("DELETE FROM catalog_presets WHERE slug = ?").run(slug);
   if (isSupabaseConfigured()) {
-    await fetch(
+    const resp = await fetch(
       `${SUPABASE_URL}/rest/v1/catalog_presets?slug=eq.${encodeURIComponent(slug)}`,
       {
         method: "DELETE",
@@ -1226,7 +1259,29 @@ async function deleteCatalogPreset(slug) {
         signal: AbortSignal.timeout(8e3)
       }
     );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal menghapus preset kustom di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
   }
+}
+async function restoreBuiltInPresets() {
+  db.prepare("DELETE FROM catalog_presets WHERE is_deleted = 1").run();
+  if (isSupabaseConfigured()) {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/catalog_presets?is_deleted=eq.true`,
+      {
+        method: "DELETE",
+        headers: supabaseHeaders(),
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Gagal memulihkan preset di Supabase (${resp.status}): ${txt.slice(0, 140)}`);
+    }
+  }
+  return listCatalog();
 }
 function buildSafeObjectName(originalName) {
   const ext = path3.extname(originalName).toLowerCase().replace(/[^a-z0-9.]/g, "") || ".bin";
@@ -2350,7 +2405,17 @@ adminRouter.delete("/presets/:slug", async (req, res) => {
     res.json({ ok: true, presets });
   } catch (err) {
     res.status(500).json({
-      error: err instanceof Error ? err.message : "Gagal menghapus/mereset preset."
+      error: err instanceof Error ? err.message : "Gagal menghapus preset."
+    });
+  }
+});
+adminRouter.post("/presets/restore-defaults", async (_req, res) => {
+  try {
+    const presets = await restoreBuiltInPresets();
+    res.json({ ok: true, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Gagal memulihkan preset bawaan."
     });
   }
 });

@@ -16,6 +16,7 @@ import {
   isSupabaseConfigured,
   listCatalog,
   normalizePresetPayload,
+  restoreBuiltInPresets,
   uploadPresetMedia,
   upsertCatalogPreset,
 } from '../services/catalogStore';
@@ -205,7 +206,18 @@ adminRouter.delete('/presets/:slug', async (req, res) => {
     res.json({ ok: true, presets });
   } catch (err) {
     res.status(500).json({
-      error: err instanceof Error ? err.message : 'Gagal menghapus/mereset preset.',
+      error: err instanceof Error ? err.message : 'Gagal menghapus preset.',
+    });
+  }
+});
+
+adminRouter.post('/presets/restore-defaults', async (_req, res) => {
+  try {
+    const presets = await restoreBuiltInPresets();
+    res.json({ ok: true, presets });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Gagal memulihkan preset bawaan.',
     });
   }
 });

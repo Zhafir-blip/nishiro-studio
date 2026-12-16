@@ -244,7 +244,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
-  const activeCatalog = catalog && catalog.length > 0 ? catalog : TEMPLATE_CATALOG;
+  const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
 
   const filtered = useMemo(() => {
     return activeCatalog.filter((item) => {

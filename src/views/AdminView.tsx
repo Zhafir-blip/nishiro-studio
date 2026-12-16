@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Plus,
   RefreshCw,
+  RotateCcw,
   Shield,
   Trash2,
   Upload,
@@ -232,6 +233,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleDeleteOrResetPreset = async (offer: TemplateOffer) => {
+    if (!window.confirm(`Hapus preset "${offer.name}" dari toko?`)) return;
     try {
       const res = await api.admin.deletePreset(offer.slug);
       setPresets(res.presets);
@@ -239,9 +241,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (form.slug === offer.slug) {
         setForm(EMPTY_PRESET_FORM);
       }
-      onShowToast(`Preset "${offer.name}" berhasil direset/dihapus.`);
+      onShowToast(`Preset "${offer.name}" berhasil dihapus dari toko.`);
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'Gagal menghapus/mereset preset.');
+      onShowToast(err instanceof Error ? err.message : 'Gagal menghapus preset.');
+    }
+  };
+
+  const handleRestoreDefaults = async () => {
+    try {
+      const res = await api.admin.restoreDefaultPresets();
+      setPresets(res.presets);
+      onCatalogUpdated?.(res.presets);
+      onShowToast('Preset bawaan yang terhapus berhasil dipulihkan!');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Gagal memulihkan preset bawaan.');
     }
   };
 
@@ -535,14 +548,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setForm(EMPTY_PRESET_FORM)}
-                className="keycap-primary px-3 py-1.5 text-xs font-bold"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Preset Baru</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreDefaults()}
+                  className="keycap px-2.5 py-1.5 text-[11px] font-bold"
+                  title="Pulihkan preset bawaan yang sempat dihapus"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Pulihkan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm(EMPTY_PRESET_FORM)}
+                  className="keycap-primary px-3 py-1.5 text-xs font-bold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Preset Baru</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
@@ -598,7 +622,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="button"
                       onClick={() => void handleDeleteOrResetPreset(item)}
                       className="keycap px-2 py-1.5 text-[11px] text-[#AD3200]"
-                      title="Hapus atau Reset ke Default"
+                      title="Hapus Preset dari Toko"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>

@@ -89,6 +89,10 @@ create table if not exists public.catalog_presets (
   updated_at timestamptz not null default now()
 );
 
+grant usage on schema public to anon, authenticated, service_role;
+grant all on table public.catalog_presets to service_role;
+grant select on table public.catalog_presets to anon, authenticated;
+
 -- Public Storage bucket untuk video preview & thumbnail preset dari Admin
 insert into storage.buckets (id, name, public)
 values ('presets', 'presets', true)

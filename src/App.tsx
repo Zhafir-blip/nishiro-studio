@@ -95,7 +95,7 @@ export function App() {
       ]);
       setHealth(h);
       setSoldCounts(st.soldCounts);
-      if (cat?.presets?.length) {
+      if (cat && Array.isArray(cat.presets)) {
         setCatalog(cat.presets);
       }
     } catch {
