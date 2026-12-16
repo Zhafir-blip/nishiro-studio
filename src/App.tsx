@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { HARDWARE_SPRING } from './components/ui/MotionPrimitives';
 import { applyStoreSettings, BRAND_CONFIG } from './config/brand';
-import { getOfferBySlug, TEMPLATE_CATALOG } from './data/catalog';
+import { getOfferBySlug } from './data/catalog';
 import { api } from './services/api';
 import { Navbar } from './components/ui/Navbar';
 import { Footer } from './components/ui/Footer';
@@ -26,6 +26,39 @@ import type {
 } from './types/preset';
 
 const CART_STORAGE_KEY = 'nishiro_cart_v1';
+const CATALOG_CACHE_KEY = 'nishiro_catalog_cache_v1';
+const SOLD_CACHE_KEY = 'nishiro_sold_cache_v1';
+
+function loadCachedCatalog(): TemplateOffer[] | null {
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as TemplateOffer[];
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedCatalog(presets: TemplateOffer[]): void {
+  try {
+    localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(presets));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadCachedSoldCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SOLD_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
 
 function normalizeHash(raw: string): string {
   const h = raw.trim();
@@ -51,9 +84,11 @@ export function App() {
   const [cart, setCart] = useState<string[]>(() => loadCart());
   const [ownedOrders, setOwnedOrders] = useState<OwnedOrder[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
-  const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
-  const [catalog, setCatalog] = useState<TemplateOffer[]>(TEMPLATE_CATALOG);
+  const [soldCounts, setSoldCounts] = useState<Record<string, number>>(() => loadCachedSoldCounts());
+  const [catalog, setCatalog] = useState<TemplateOffer[]>(() => loadCachedCatalog() ?? []);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() => loadCachedCatalog() === null);
   const [health, setHealth] = useState<BackendHealth | null>(null);
+  const [healthChecked, setHealthChecked] = useState(false);
   const [, setSettingsVersion] = useState(0);
 
   const [authOpen, setAuthOpen] = useState(false);
@@ -84,29 +119,52 @@ export function App() {
     }, 3000);
   }, []);
 
-  const refreshStatsAndHealth = useCallback(async () => {
-    try {
-      const [h, st, cat, cfg] = await Promise.all([
-        api.health(),
-        api.payments.stats(),
-        api.catalog.list().catch(() => null),
-        api.settings().catch(() => null),
-      ]);
-      setHealth(h);
-      setSoldCounts(st.soldCounts);
-      if (cfg?.settings) {
-        applyStoreSettings(cfg.settings);
-        setSettingsVersion((v) => v + 1);
-      }
-      if (cat && Array.isArray(cat.presets)) {
-        setCatalog(cat.presets);
-        const activeSlugs = new Set(
-          cat.presets.filter((p) => !p.comingSoon).map((p) => p.slug)
-        );
-        setCart((prev) => prev.filter((slug) => activeSlugs.has(slug)));
-      }
-    } catch {
+  const refreshStatsAndHealth = useCallback(async (isRetry = false) => {
+    const [hRes, stRes, catRes, cfgRes] = await Promise.allSettled([
+      api.health(),
+      api.payments.stats(),
+      api.catalog.list(),
+      api.settings(),
+    ]);
+
+    if (hRes.status === 'fulfilled') {
+      setHealth(hRes.value);
+    } else if (isRetry) {
       setHealth(null);
+    }
+    setHealthChecked(true);
+
+    if (stRes.status === 'fulfilled') {
+      setSoldCounts(stRes.value.soldCounts);
+      try {
+        localStorage.setItem(SOLD_CACHE_KEY, JSON.stringify(stRes.value.soldCounts));
+      } catch {
+        // ignore
+      }
+    }
+
+    if (cfgRes.status === 'fulfilled' && cfgRes.value?.settings) {
+      applyStoreSettings(cfgRes.value.settings);
+      setSettingsVersion((v) => v + 1);
+    }
+
+    if (catRes.status === 'fulfilled' && Array.isArray(catRes.value.presets)) {
+      setCatalog(catRes.value.presets);
+      saveCachedCatalog(catRes.value.presets);
+      setCatalogLoading(false);
+      const activeSlugs = new Set(
+        catRes.value.presets.filter((p) => !p.comingSoon).map((p) => p.slug)
+      );
+      setCart((prev) => prev.filter((slug) => activeSlugs.has(slug)));
+    } else if (isRetry) {
+      setCatalogLoading(false);
+    }
+
+    // Automatic single retry if Vercel cold-start caused any initial endpoint to fail
+    if (!isRetry && (hRes.status === 'rejected' || catRes.status === 'rejected')) {
+      window.setTimeout(() => {
+        void refreshStatsAndHealth(true);
+      }, 1500);
     }
   }, []);
 
@@ -243,7 +301,11 @@ export function App() {
             void refreshStatsAndHealth();
             if (user) void refreshUserOrders();
           }}
-          onCatalogUpdated={(nextCatalog) => setCatalog(nextCatalog)}
+          onCatalogUpdated={(nextCatalog) => {
+            setCatalog(nextCatalog);
+            saveCachedCatalog(nextCatalog);
+            setCatalogLoading(false);
+          }}
         />
       );
     }
@@ -252,6 +314,7 @@ export function App() {
       return (
         <CatalogView
           catalog={catalog}
+          loading={catalogLoading}
           cart={cart}
           ownedOrders={ownedOrders}
           soldCounts={soldCounts}
@@ -348,7 +411,14 @@ export function App() {
       );
     }
 
-    return <LandingView catalog={catalog} soldCounts={soldCounts} onNavigate={navigate} />;
+    return (
+      <LandingView
+        catalog={catalog}
+        loading={catalogLoading}
+        soldCounts={soldCounts}
+        onNavigate={navigate}
+      />
+    );
   };
 
   return (
@@ -360,6 +430,7 @@ export function App() {
           ownedCount={ownedOrders.length}
           user={user}
           health={health}
+          healthChecked={healthChecked}
           onNavigate={navigate}
           onOpenAuth={() => setAuthOpen(true)}
           onLogout={() => {

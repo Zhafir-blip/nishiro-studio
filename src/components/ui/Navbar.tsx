@@ -21,6 +21,7 @@ interface NavbarProps {
   ownedCount: number;
   user: DemoUser | null;
   health: BackendHealth | null;
+  healthChecked?: boolean;
   onNavigate: (hash: string) => void;
   onOpenAuth: () => void;
   onLogout: () => void;
@@ -32,6 +33,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   ownedCount,
   user,
   health,
+  healthChecked = true,
   onNavigate,
   onOpenAuth,
   onLogout,
@@ -83,10 +85,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="hidden sm:inline-flex items-center gap-1 rounded border border-[#bcbcB2] bg-[#F4F4F0] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[#585A60]">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    apiOnline ? 'bg-[#00A859] led-pulse' : 'bg-[#D99B16]'
+                    apiOnline
+                      ? 'bg-[#00A859] led-pulse'
+                      : !healthChecked
+                        ? 'bg-[#2E6BE6] animate-pulse'
+                        : 'bg-[#D99B16]'
                   }`}
                 />
-                {apiOnline ? 'API LIVE' : 'OFFLINE'}
+                {apiOnline ? 'API LIVE' : !healthChecked ? 'SYNC...' : 'OFFLINE'}
               </span>
             </div>
             <p className="hidden md:block font-mono-tech text-[10px] tracking-wider text-[#7E8087]">

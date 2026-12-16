@@ -18,6 +18,7 @@ import type { OwnedOrder, TemplateOffer } from '../types/preset';
 
 interface CatalogViewProps {
   catalog?: TemplateOffer[];
+  loading?: boolean;
   cart: string[];
   ownedOrders: OwnedOrder[];
   soldCounts?: Record<string, number>;
@@ -270,6 +271,7 @@ const CatalogCard: React.FC<{
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
   catalog,
+  loading = false,
   cart,
   ownedOrders,
   soldCounts,
@@ -322,7 +324,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </p>
           </div>
           <div className="lcd-screen px-3.5 py-2 font-mono-tech text-xs font-bold">
-            {filtered.length} MODUL TERSEDIA
+            {loading && activeCatalog.length === 0 ? 'MEMUAT KATALOG...' : `${filtered.length} MODUL TERSEDIA`}
           </div>
         </div>
 
@@ -369,7 +371,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </div>
 
       {/* Grid */}
-      {filtered.length === 0 ? (
+      {loading && activeCatalog.length === 0 ? (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1].map((idx) => (
+            <div key={idx} className="module-panel p-4 space-y-3.5 animate-pulse">
+              <div className="aspect-[4/5] rounded-xl bg-[#DCDCD4]" />
+              <div className="h-5 w-2/3 rounded bg-[#DCDCD4]" />
+              <div className="h-3.5 w-full rounded bg-[#E6E6DF]" />
+            </div>
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="module-panel p-10 text-center space-y-2">
           <p className="font-display text-lg font-bold text-[#18191B]">Preset tidak ditemukan</p>
           <p className="text-xs text-[#585A60]">Coba ganti filter atau kata kunci pencarian.</p>

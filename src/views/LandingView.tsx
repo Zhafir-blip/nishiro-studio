@@ -21,6 +21,7 @@ import type { TemplateOffer } from '../types/preset';
 
 interface LandingViewProps {
   catalog?: TemplateOffer[];
+  loading?: boolean;
   soldCounts?: Record<string, number>;
   onNavigate: (hash: string) => void;
 }
@@ -48,7 +49,12 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, onNavigate }) => {
+export const LandingView: React.FC<LandingViewProps> = ({
+  catalog,
+  loading = false,
+  soldCounts,
+  onNavigate,
+}) => {
   const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
   const firstOffer =
     activeCatalog.find((o) => !o.comingSoon) ?? activeCatalog[0] ?? TEMPLATE_CATALOG[0];
@@ -399,7 +405,15 @@ export const LandingView: React.FC<LandingViewProps> = ({ catalog, soldCounts, o
         </div>
 
         <div className="grid gap-5 md:grid-cols-3">
-          {featuredOffers.map((item, idx) => (
+          {loading && featuredOffers.length === 0
+            ? [0, 1].map((idx) => (
+                <div key={idx} className="module-panel p-4 space-y-3 animate-pulse">
+                  <div className="aspect-[16/10] rounded-xl bg-[#DCDCD4]" />
+                  <div className="h-5 w-2/3 rounded bg-[#DCDCD4]" />
+                  <div className="h-3.5 w-full rounded bg-[#E6E6DF]" />
+                </div>
+              ))
+            : featuredOffers.map((item, idx) => (
             <motion.div
               key={item.slug}
               initial={{ opacity: 0, y: 16 }}
