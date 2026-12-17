@@ -57,7 +57,26 @@ export const LandingView: React.FC<LandingViewProps> = ({
 }) => {
   const activeCatalog = catalog !== undefined ? catalog : TEMPLATE_CATALOG;
   const firstOffer =
-    activeCatalog.find((o) => !o.comingSoon) ?? activeCatalog[0] ?? TEMPLATE_CATALOG[0];
+    activeCatalog.find((o) => o.slug === 'retro-cassette-1x1' && !o.comingSoon) ??
+    activeCatalog.find((o) => !o.comingSoon) ??
+    activeCatalog[0] ??
+    TEMPLATE_CATALOG[0];
+  const deckMaxW =
+    firstOffer.aspectRatio === '1:1'
+      ? 'max-w-[320px]'
+      : firstOffer.aspectRatio === '4:5'
+        ? 'max-w-[280px]'
+        : firstOffer.aspectRatio === '16:9'
+          ? 'max-w-full'
+          : 'max-w-[260px]';
+  const deckAspect =
+    firstOffer.aspectRatio === '1:1'
+      ? 'aspect-square'
+      : firstOffer.aspectRatio === '4:5'
+        ? 'aspect-[4/5]'
+        : firstOffer.aspectRatio === '16:9'
+          ? 'aspect-video'
+          : 'aspect-[9/16]';
 
   const firstSchema = getSchemaOrFallback(firstOffer);
   const pickedScenes = (() => {
@@ -298,8 +317,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </div>
 
               {/* Monitor Frame */}
-              <div className="mx-auto max-w-[260px] overflow-hidden rounded-xl border-2 border-[#262A24] bg-[#121316] shadow-inner">
-                <div className="relative aspect-[9/16] w-full bg-black">
+              <div className={`mx-auto ${deckMaxW} overflow-hidden rounded-xl border-2 border-[#262A24] bg-[#121316] shadow-inner`}>
+                <div className={`relative ${deckAspect} w-full bg-black`}>
                   <video
                     ref={videoRef}
                     src={channel.video}
