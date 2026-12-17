@@ -148,10 +148,11 @@ export async function findUserByEmail(email: string): Promise<StoredUserRecord |
       );
       if (resp.ok) {
         const rows = (await resp.json()) as Record<string, unknown>[];
-        if (rows[0]) return mapStoredUser(rows[0]);
+        return rows[0] ? mapStoredUser(rows[0]) : null;
       }
+      return null;
     } catch {
-      // fall back to SQLite
+      return null;
     }
   }
 
@@ -384,10 +385,11 @@ export async function getOwnedOrderById(orderId: string): Promise<StoredOwnedOrd
       );
       if (resp.ok) {
         const rows = (await resp.json()) as Record<string, unknown>[];
-        if (rows[0]) return mapStoredOrderBase(rows[0]);
+        return rows[0] ? mapStoredOrderBase(rows[0]) : null;
       }
+      return null;
     } catch {
-      // fall back to SQLite
+      return null;
     }
   }
 
@@ -421,10 +423,11 @@ export async function getOwnedOrderByUserAndSlug(
       );
       if (resp.ok) {
         const rows = (await resp.json()) as Record<string, unknown>[];
-        if (rows[0]) return mapStoredOrderBase(rows[0]);
+        return rows[0] ? mapStoredOrderBase(rows[0]) : null;
       }
+      return null;
     } catch {
-      // fall back to SQLite
+      return null;
     }
   }
 
@@ -807,10 +810,11 @@ export async function getTransactionById(txId: string): Promise<StoredTransactio
       );
       if (resp.ok) {
         const rows = (await resp.json()) as Record<string, unknown>[];
-        if (rows[0]) return mapStoredTransaction(rows[0]);
+        return rows[0] ? mapStoredTransaction(rows[0]) : null;
       }
+      return null;
     } catch {
-      // fall back to SQLite
+      return null;
     }
   }
 
@@ -830,10 +834,11 @@ export async function getTransactionByCode(code: string): Promise<StoredTransact
       );
       if (resp.ok) {
         const rows = (await resp.json()) as Record<string, unknown>[];
-        if (rows[0]) return mapStoredTransaction(rows[0]);
+        return rows[0] ? mapStoredTransaction(rows[0]) : null;
       }
+      return null;
     } catch {
-      // fall back to SQLite
+      return null;
     }
   }
 

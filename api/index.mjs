@@ -933,7 +933,9 @@ function seedInitialData() {
     now
   );
 }
-seedInitialData();
+if (ALLOW_DEMO_LOGIN) {
+  seedInitialData();
+}
 function mapUserRow(row) {
   return {
     id: String(row.id),
@@ -1788,9 +1790,11 @@ async function findUserByEmail(email) {
       );
       if (resp.ok) {
         const rows = await resp.json();
-        if (rows[0]) return mapStoredUser(rows[0]);
+        return rows[0] ? mapStoredUser(rows[0]) : null;
       }
+      return null;
     } catch {
+      return null;
     }
   }
   const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalized);
@@ -1985,9 +1989,11 @@ async function getOwnedOrderById(orderId) {
       );
       if (resp.ok) {
         const rows = await resp.json();
-        if (rows[0]) return mapStoredOrderBase(rows[0]);
+        return rows[0] ? mapStoredOrderBase(rows[0]) : null;
       }
+      return null;
     } catch {
+      return null;
     }
   }
   const row = db.prepare("SELECT * FROM owned_orders WHERE order_id = ?").get(orderId);
@@ -2011,9 +2017,11 @@ async function getOwnedOrderByUserAndSlug(userId, slug) {
       );
       if (resp.ok) {
         const rows = await resp.json();
-        if (rows[0]) return mapStoredOrderBase(rows[0]);
+        return rows[0] ? mapStoredOrderBase(rows[0]) : null;
       }
+      return null;
     } catch {
+      return null;
     }
   }
   const row = db.prepare("SELECT * FROM owned_orders WHERE user_id = ? AND slug = ?").get(userId, slug);
@@ -2323,9 +2331,11 @@ async function getTransactionById(txId) {
       );
       if (resp.ok) {
         const rows = await resp.json();
-        if (rows[0]) return mapStoredTransaction(rows[0]);
+        return rows[0] ? mapStoredTransaction(rows[0]) : null;
       }
+      return null;
     } catch {
+      return null;
     }
   }
   const row = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
@@ -2343,9 +2353,11 @@ async function getTransactionByCode(code) {
       );
       if (resp.ok) {
         const rows = await resp.json();
-        if (rows[0]) return mapStoredTransaction(rows[0]);
+        return rows[0] ? mapStoredTransaction(rows[0]) : null;
       }
+      return null;
     } catch {
+      return null;
     }
   }
   const row = db.prepare("SELECT * FROM transactions WHERE code = ?").get(code);
@@ -3940,6 +3952,10 @@ authRouter.post("/login", async (req, res) => {
     res.status(400).json({ error: "Email dan password wajib diisi." });
     return;
   }
+  if (!ALLOW_DEMO_LOGIN && (email === "admin@nishiro.studio" || email === "kreator@nishiro.studio")) {
+    res.status(403).json({ error: "Akun demo dinonaktifkan di mode produksi." });
+    return;
+  }
   try {
     const found = await findUserByEmail(email);
     if (!found || !verifyPassword(password, found.passwordHash)) {
@@ -3947,7 +3963,9 @@ authRouter.post("/login", async (req, res) => {
       return;
     }
     const { passwordHash: _p, createdAt: _c, ...user } = found;
-    if (ADMIN_EMAILS.has(email)) {
+    if (!ALLOW_DEMO_LOGIN) {
+      user.role = ADMIN_EMAILS.has(email) ? "admin" : "user";
+    } else if (ADMIN_EMAILS.has(email)) {
       user.role = "admin";
     }
     const token = signSessionCookie(user);

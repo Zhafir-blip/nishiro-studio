@@ -11,7 +11,7 @@ import type {
   RenderJobRecord,
   TransactionRecord,
 } from '../src/types/preset';
-import { ensureServerDirectories, SERVER_DATA_DIR } from './config';
+import { ALLOW_DEMO_LOGIN, ensureServerDirectories, SERVER_DATA_DIR } from './config';
 
 ensureServerDirectories();
 
@@ -231,7 +231,9 @@ function seedInitialData(): void {
   );
 }
 
-seedInitialData();
+if (ALLOW_DEMO_LOGIN) {
+  seedInitialData();
+}
 
 export function mapUserRow(row: Record<string, unknown>): DemoUser {
   return {

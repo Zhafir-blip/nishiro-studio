@@ -152,6 +152,11 @@ authRouter.post('/login', async (req, res) => {
     return;
   }
 
+  if (!ALLOW_DEMO_LOGIN && (email === 'admin@nishiro.studio' || email === 'kreator@nishiro.studio')) {
+    res.status(403).json({ error: 'Akun demo dinonaktifkan di mode produksi.' });
+    return;
+  }
+
   try {
     const found = await findUserByEmail(email);
     if (!found || !verifyPassword(password, found.passwordHash)) {
@@ -160,7 +165,9 @@ authRouter.post('/login', async (req, res) => {
     }
 
     const { passwordHash: _p, createdAt: _c, ...user } = found;
-    if (ADMIN_EMAILS.has(email)) {
+    if (!ALLOW_DEMO_LOGIN) {
+      user.role = ADMIN_EMAILS.has(email) ? 'admin' : 'user';
+    } else if (ADMIN_EMAILS.has(email)) {
       user.role = 'admin';
     }
     const token = signSessionCookie(user);

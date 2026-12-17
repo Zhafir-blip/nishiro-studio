@@ -1192,9 +1192,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </div>
             <p className="text-[11px] text-[#585A60]">
-              Tips: Pengunjung hanya melihat popup otomatis <strong>1× per versi teks</strong>{' '}
-              supaya tidak mengganggu. Setiap kali kamu ubah kalimat lalu klik Simpan, popup akan
-              otomatis muncul lagi ke pengunjung untuk memberi tahu info terbaru!
+              Tips: Banner atas &amp; popup pemberitahuan akan muncul otomatis setiap pengunjung
+              membuka atau me-refresh halaman (dan tetap bisa diklik kapan saja dari banner atas).
+              Kalau ingin disembunyikan sementara, cukup ubah sakelar di kanan atas ke{' '}
+              <strong>NONAKTIF (OFF)</strong> lalu simpan.
             </p>
           </div>
 

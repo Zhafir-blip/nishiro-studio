@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { HARDWARE_SPRING } from './components/ui/MotionPrimitives';
@@ -13,7 +13,6 @@ import { api } from './services/api';
 import {
   AnnouncementBanner,
   AnnouncementPopup,
-  getAnnouncementSignature,
 } from './components/ui/AnnouncementOverlay';
 import { Navbar } from './components/ui/Navbar';
 import { Footer } from './components/ui/Footer';
@@ -39,8 +38,6 @@ const CART_STORAGE_KEY = 'nishiro_cart_v1';
 const CATALOG_CACHE_KEY = 'nishiro_catalog_cache_v1';
 const SOLD_CACHE_KEY = 'nishiro_sold_cache_v1';
 const SETTINGS_CACHE_KEY = 'nishiro_settings_cache_v1';
-const NOTICE_SEEN_KEY = 'nishiro_notice_seen_v1';
-const BANNER_DISMISSED_KEY = 'nishiro_banner_dismissed_v1';
 
 function loadCachedSettings(): StoreSettings {
   try {
@@ -126,13 +123,8 @@ export function App() {
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => loadCachedSettings());
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [announcementPopupOpen, setAnnouncementPopupOpen] = useState(false);
-  const [bannerDismissedSig, setBannerDismissedSig] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem(BANNER_DISMISSED_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const hasAutoOpenedPopupRef = useRef(false);
 
   const [authOpen, setAuthOpen] = useState(false);
   const [qrisRequest, setQrisRequest] = useState<QrisCheckoutRequest | null>(null);
@@ -338,51 +330,34 @@ export function App() {
     );
   }, []);
 
-  const announcementSig = getAnnouncementSignature(storeSettings);
-
-  // Auto-open Welcome Announcement Popup once per unique notice signature (skip on #admin)
+  // Auto-open Welcome Announcement Popup on every page load / refresh (skip if landing directly on #admin)
   useEffect(() => {
     if (!settingsLoaded) return;
+    if (hasAutoOpenedPopupRef.current) return;
     if (hash.startsWith('#admin')) return;
     if (!storeSettings.announcementEnabled) return;
     if (storeSettings.announcementMode !== 'popup' && storeSettings.announcementMode !== 'both') {
       return;
     }
-    try {
-      const seen = localStorage.getItem(NOTICE_SEEN_KEY);
-      if (seen === announcementSig) return;
-    } catch {
-      // ignore storage errors
-    }
+    hasAutoOpenedPopupRef.current = true;
     const timer = window.setTimeout(() => {
       setAnnouncementPopupOpen(true);
-    }, 350);
+    }, 320);
     return () => window.clearTimeout(timer);
   }, [
     settingsLoaded,
     hash,
     storeSettings.announcementEnabled,
     storeSettings.announcementMode,
-    announcementSig,
   ]);
 
   const handleCloseAnnouncementPopup = useCallback(() => {
     setAnnouncementPopupOpen(false);
-    try {
-      localStorage.setItem(NOTICE_SEEN_KEY, announcementSig);
-    } catch {
-      // ignore
-    }
-  }, [announcementSig]);
+  }, []);
 
   const handleDismissBanner = useCallback(() => {
-    setBannerDismissedSig(announcementSig);
-    try {
-      sessionStorage.setItem(BANNER_DISMISSED_KEY, announcementSig);
-    } catch {
-      // ignore
-    }
-  }, [announcementSig]);
+    setBannerDismissed(true);
+  }, []);
 
   const handleClickBanner = () => {
     if (storeSettings.announcementMode === 'banner' && storeSettings.announcementCtaHref.trim()) {
@@ -402,7 +377,7 @@ export function App() {
   const showTopBanner =
     storeSettings.announcementEnabled &&
     (storeSettings.announcementMode === 'banner' || storeSettings.announcementMode === 'both') &&
-    bannerDismissedSig !== announcementSig;
+    !bannerDismissed;
 
   const renderView = () => {
     if (hash.startsWith('#admin')) {
@@ -423,6 +398,7 @@ export function App() {
             applyStoreSettings(merged);
             setStoreSettings(merged);
             saveCachedSettings(merged);
+            setBannerDismissed(false);
           }}
         />
       );
