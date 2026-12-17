@@ -27,6 +27,7 @@ export const REMOTION_SLUGS = new Set([
   'her-paper-editorial',
   'her-minimalist-sky',
   'her-wrapped-birthday',
+  'retro-cassette-1x1',
 ]);
 
 let bundlePromise: Promise<void> | null = null;
@@ -223,6 +224,30 @@ export function buildRemotionProps(
       photo07: pickMedia('photo07'),
       photo08: pickMedia('photo08'),
       photo09: pickMedia('photo09'),
+      ...(customAudio ? { audioUrl: customAudio } : {}),
+    };
+  }
+
+  if (slug === 'retro-cassette-1x1') {
+    const customAudio =
+      config.audioUrl && /^https?:\/\//i.test(config.audioUrl)
+        ? config.audioUrl
+        : config.audioUrl && config.audioUrl.startsWith('/storage/')
+          ? resolveMediaUrlForRemotion(config.audioUrl, originOverride)
+          : undefined;
+
+    return {
+      photo1: pickMedia('photo1'),
+      photo2: pickMedia('photo2'),
+      photo3: pickMedia('photo3'),
+      photo4: pickMedia('photo4'),
+      photo5: pickMedia('photo5'),
+      photo6: pickMedia('photo6'),
+      photo7: pickMedia('photo7'),
+      photo8: pickMedia('photo8'),
+      accentColor: config.colors.accentColor ?? defColors.accentColor ?? '#8E1A2A',
+      paperBg: config.colors.paperBg ?? defColors.paperBg ?? '#EFE7D6',
+      watermarkTag: config.texts.watermarkTag ?? defTexts.watermarkTag ?? '@nishiro.studio',
       ...(customAudio ? { audioUrl: customAudio } : {}),
     };
   }
@@ -472,6 +497,8 @@ async function executeRemotionJob(jobRow: Record<string, unknown>): Promise<stri
   const scale =
     testClip || renderPresetId === 'draft540'
       ? '0.5'
+      : renderPresetId === '1620x1620'
+      ? '1.5'
       : renderPresetId === '2k60'
       ? '1.3333'
       : '1';
@@ -632,7 +659,7 @@ async function executeFfmpegSlideshowJob(jobRow: Record<string, unknown>): Promi
   }
 
   let outW = 1080;
-  let outH = 1350;
+  let outH = offer.aspectRatio === '1:1' ? 1080 : 1350;
   if (slug === 'rekap-tahun-dual') {
     const isLand = config.selectedAspect === '16:9' || renderPresetId.startsWith('16:9');
     outW = isLand ? 1280 : 720;
@@ -642,7 +669,7 @@ async function executeFfmpegSlideshowJob(jobRow: Record<string, unknown>): Promi
     outH = 1350;
   } else if (renderPresetId === 'draft540') {
     outW = 540;
-    outH = 675;
+    outH = offer.aspectRatio === '1:1' ? 540 : 675;
   }
 
   const totalSec = testClip ? 5 : Math.min(20, offer.durationSec);

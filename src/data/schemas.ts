@@ -403,6 +403,80 @@ export const TEMPLATE_SCHEMAS: Record<string, TemplateSchema> = {
       calendarDay: 31,
     },
   },
+
+  'retro-cassette-1x1': {
+    slug: 'retro-cassette-1x1',
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: 'photo1', label: 'Foto 01 — 35mm Slide Pembuka', hint: 'Muncul di kartu slide film 35mm dengan klip kertas', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo2', label: 'Foto 02 — Kaset Flip & Rating 10/10', hint: 'Momen terbaik dengan stempel 10/10 RATED', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo3', label: 'Foto 03 — Burst Kolase A', hint: 'Polaroid kiri saat burst cepat bertiga', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo4', label: 'Foto 04 — Burst Kolase B', hint: 'Polaroid kanan saat burst cepat bertiga', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo5', label: 'Foto 05 — Burst Kolase C', hint: 'Polaroid utama di akhir burst cepat', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo6', label: 'Foto 06 — Duet Selotip (Kiri)', hint: 'Dipasangkan dengan kata "ber" sebelum disatukan selotip', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo7', label: 'Foto 07 — Duet Selotip (Kanan)', hint: 'Dipasangkan dengan kata "temu" & disambung selotip kertas', supportsCrop: true, defaultCrop: 'center' },
+      { key: 'photo8', label: 'Foto 08 — Penutup Vinyl & Kalender', hint: 'Polaroid penutup di samping kalender FULL WEEK', supportsCrop: true, defaultCrop: 'center' },
+    ],
+    textFields: [
+      { key: 'watermarkTag', label: 'Tag Kreator / Watermark', placeholder: '@nishiro.studio', type: 'text', maxLength: 32, group: 'Identitas Kaset' },
+    ],
+    colorFields: [
+      {
+        key: 'accentColor',
+        label: 'Warna Burgundy Kaset & Aksen',
+        swatches: ['#8E1A2A', '#1E3A5F', '#2E5C3E', '#B45309', '#18191B'],
+      },
+      {
+        key: 'paperBg',
+        label: 'Warna Kertas Grid Vintage',
+        swatches: ['#EFE7D6', '#F7F1E5', '#E8E2D5', '#FFFDF8'],
+      },
+    ],
+    scenes: [
+      { id: 'rc1', code: 'CH-01', label: 'Vinyl Sleeve', timeSec: 0.0, description: 'Piringan hitam keluar dari sleeve burgundy + VU meter & Walkman' },
+      { id: 'rc2', code: 'CH-02', label: '35mm Slide', timeSec: 3.3, description: 'Lirik "Kok masih..." & kartu slide film 35mm dengan klip kertas' },
+      { id: 'rc3', code: 'CH-03', label: 'Grid & 10/10', timeSec: 9.3, description: 'Kaset C-60 3D flip + stempel 10/10 RATED di atas kertas sobek' },
+      { id: 'rc4', code: 'CH-04', label: 'Red Thread', timeSec: 16.0, description: 'Benang merah menyusuri kata kunci & garis bawah ganda' },
+      { id: 'rc5', code: 'CH-05', label: 'Polaroid Burst', timeSec: 19.2, description: 'Tiga polaroid muncul beruntun mengikuti ketukan beat' },
+      { id: 'rc6', code: 'CH-06', label: 'Tape "ber-temu"', timeSec: 23.5, description: 'Selotip kertas menyatukan dua foto menjadi "bertemu"' },
+      { id: 'rc7', code: 'CH-07', label: 'Full Week Cal', timeSec: 26.0, description: 'Kalender 7 hari & stempel FULL WEEK dengan coretan hati' },
+      { id: 'rc8', code: 'CH-08', label: 'Outro Vinyl', timeSec: 27.3, description: 'Penutup piringan hitam & kartu arsip @watermark' },
+    ],
+    renderPresets: [
+      { id: '1080x1080', label: '1:1 Square HD', resolution: '1080 × 1080', fpsLabel: '60 FPS · High Bitrate', badge: 'REKOMENDASI' },
+      { id: '1620x1620', label: '1:1 Master 1.5K', resolution: '1620 × 1620', fpsLabel: '60 FPS · Ultra Crisp', badge: 'PRO' },
+      { id: 'draft540', label: 'Fast Draft 540×540', resolution: '540 × 540', fpsLabel: '60 FPS · Render Kilat', badge: 'HEMAT WAKTU' },
+    ],
+    defaults: {
+      media: {
+        photo1: '/samples/retro-cassette/tpl_01.jpg',
+        photo2: '/samples/retro-cassette/tpl_02.jpg',
+        photo3: '/samples/retro-cassette/tpl_03.jpg',
+        photo4: '/samples/retro-cassette/tpl_04.jpg',
+        photo5: '/samples/retro-cassette/tpl_05.jpg',
+        photo6: '/samples/retro-cassette/tpl_06.jpg',
+        photo7: '/samples/retro-cassette/tpl_07.jpg',
+        photo8: '/samples/retro-cassette/tpl_08.jpg',
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        watermarkTag: '@nishiro.studio',
+      },
+      colors: {
+        accentColor: '#8E1A2A',
+        paperBg: '#EFE7D6',
+      },
+      audioUrl: '/samples/audio/kok-masih-rindu-30s.mp3',
+      audioFileName: 'kok-masih-rindu-30s.mp3 (Bawaan)',
+      audioStartSec: 0,
+      renderPresetId: '1080x1080',
+      selectedAspect: '1:1',
+      stickerMode: 'rounded',
+      stickerFraming: 'upper',
+      calendarDay: 7,
+    },
+  },
 };
 
 export function getSchemaBySlug(slug: string): TemplateSchema | undefined {

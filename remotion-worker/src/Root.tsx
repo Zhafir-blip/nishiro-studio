@@ -1,6 +1,10 @@
 import React from 'react';
 import { Composition } from 'remotion';
 import { HerPaperPreset, herPaperPresetSchema } from './compositions/HerPaperPreset';
+import {
+  RetroCassetteEdit,
+  retroCassetteSchema,
+} from './compositions/RetroCassetteEdit';
 import { TehHijauEdit, tehHijauSchema } from './compositions/TehHijauEdit';
 
 export const RemotionRoot: React.FC = () => {
@@ -49,6 +53,50 @@ export const RemotionRoot: React.FC = () => {
           photo07: 'images/paper-preset/tpl_07.jpg',
           photo08: 'images/paper-preset/tpl_08.jpg',
           photo09: 'images/paper-preset/tpl_09.jpg',
+        }}
+      />
+      <Composition
+        id="RetroCassetteEdit"
+        component={RetroCassetteEdit}
+        durationInFrames={1820}
+        fps={60}
+        width={1080}
+        height={1080}
+        schema={retroCassetteSchema}
+        defaultProps={{
+          photo1: 'images/retro-cassette/tpl_01.jpg',
+          photo2: 'images/retro-cassette/tpl_02.jpg',
+          photo3: 'images/retro-cassette/tpl_03.jpg',
+          photo4: 'images/retro-cassette/tpl_04.jpg',
+          photo5: 'images/retro-cassette/tpl_05.jpg',
+          photo6: 'images/retro-cassette/tpl_06.jpg',
+          photo7: 'images/retro-cassette/tpl_07.jpg',
+          photo8: 'images/retro-cassette/tpl_08.jpg',
+          accentColor: '#8E1A2A',
+          paperBg: '#EFE7D6',
+          watermarkTag: '@nishiro.studio',
+        }}
+      />
+      <Composition
+        id="RetroCassettePreview30"
+        component={RetroCassetteEdit}
+        durationInFrames={910}
+        fps={30}
+        width={1080}
+        height={1080}
+        schema={retroCassetteSchema}
+        defaultProps={{
+          photo1: 'images/retro-cassette/tpl_01.jpg',
+          photo2: 'images/retro-cassette/tpl_02.jpg',
+          photo3: 'images/retro-cassette/tpl_03.jpg',
+          photo4: 'images/retro-cassette/tpl_04.jpg',
+          photo5: 'images/retro-cassette/tpl_05.jpg',
+          photo6: 'images/retro-cassette/tpl_06.jpg',
+          photo7: 'images/retro-cassette/tpl_07.jpg',
+          photo8: 'images/retro-cassette/tpl_08.jpg',
+          accentColor: '#8E1A2A',
+          paperBg: '#EFE7D6',
+          watermarkTag: '@nishiro.studio',
         }}
       />
     </>

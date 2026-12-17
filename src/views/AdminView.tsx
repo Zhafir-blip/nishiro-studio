@@ -1705,12 +1705,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 ? '4:5 Feed'
                                 : ratio === '16:9'
                                   ? '16:9 Landscape'
-                                  : '9:16 TikTok',
+                                  : ratio === '1:1'
+                                    ? '1:1 Square'
+                                    : '9:16 TikTok',
                           }));
                         }}
                         className="rounded-lg border border-[#b4b4ab] bg-white px-2 py-2 text-xs focus:border-[#FF4D00] focus:outline-none"
                       >
                         <option value="9:16">9:16 TikTok</option>
+                        <option value="1:1">1:1 Square</option>
                         <option value="4:5">4:5 Feed</option>
                         <option value="16:9">16:9 Wide</option>
                       </select>

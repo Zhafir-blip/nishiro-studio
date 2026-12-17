@@ -282,6 +282,31 @@ var TEMPLATE_CATALOG = [
     defaultAudioTitle: "Segera Hadir",
     pills: ["9 Slot Foto", "2 Style Kamera", "Segera Rilis"],
     comingSoon: true
+  },
+  {
+    slug: "retro-cassette-1x1",
+    code: "MOD-07",
+    remotionId: "RetroCassetteEdit",
+    name: "Kok Masih Rindu? Retro 1:1",
+    tagline: "Kaset C-60 3D, vinyl berputar, VU meter analog, film slide 35mm, & kalender benang merah 1:1.",
+    category: "lyric",
+    aspectLabel: "1:1 Square",
+    aspectRatio: "1:1",
+    width: 1080,
+    height: 1080,
+    fps: 60,
+    durationSec: 30.33,
+    totalFrames: 1820,
+    price: 15e3,
+    originalPrice: 25e3,
+    discountPercent: 40,
+    soldCount: 0,
+    defaultQuota: 3,
+    previewVideo: "/previews/retro-cassette-edit.mp4",
+    posterImage: "/previews/retro-cassette-edit.jpg",
+    defaultAudio: "/samples/audio/kok-masih-rindu-30s.mp3",
+    defaultAudioTitle: "Kok Masih Rindu? \u2014 Retro 90s (30s)",
+    pills: ["1:1 Square", "8 Slot Foto", "Kaset 3D & Vinyl", "60 FPS Native"]
   }
 ];
 function getOfferBySlug(slug) {
@@ -680,6 +705,79 @@ var TEMPLATE_SCHEMAS = {
       stickerMode: "rounded",
       stickerFraming: "upper",
       calendarDay: 31
+    }
+  },
+  "retro-cassette-1x1": {
+    slug: "retro-cassette-1x1",
+    tabs: BASE_TABS,
+    mediaSlots: [
+      { key: "photo1", label: "Foto 01 \u2014 35mm Slide Pembuka", hint: "Muncul di kartu slide film 35mm dengan klip kertas", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo2", label: "Foto 02 \u2014 Kaset Flip & Rating 10/10", hint: "Momen terbaik dengan stempel 10/10 RATED", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo3", label: "Foto 03 \u2014 Burst Kolase A", hint: "Polaroid kiri saat burst cepat bertiga", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo4", label: "Foto 04 \u2014 Burst Kolase B", hint: "Polaroid kanan saat burst cepat bertiga", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo5", label: "Foto 05 \u2014 Burst Kolase C", hint: "Polaroid utama di akhir burst cepat", supportsCrop: true, defaultCrop: "center" },
+      { key: "photo6", label: "Foto 06 \u2014 Duet Selotip (Kiri)", hint: 'Dipasangkan dengan kata "ber" sebelum disatukan selotip', supportsCrop: true, defaultCrop: "center" },
+      { key: "photo7", label: "Foto 07 \u2014 Duet Selotip (Kanan)", hint: 'Dipasangkan dengan kata "temu" & disambung selotip kertas', supportsCrop: true, defaultCrop: "center" },
+      { key: "photo8", label: "Foto 08 \u2014 Penutup Vinyl & Kalender", hint: "Polaroid penutup di samping kalender FULL WEEK", supportsCrop: true, defaultCrop: "center" }
+    ],
+    textFields: [
+      { key: "watermarkTag", label: "Tag Kreator / Watermark", placeholder: "@nishiro.studio", type: "text", maxLength: 32, group: "Identitas Kaset" }
+    ],
+    colorFields: [
+      {
+        key: "accentColor",
+        label: "Warna Burgundy Kaset & Aksen",
+        swatches: ["#8E1A2A", "#1E3A5F", "#2E5C3E", "#B45309", "#18191B"]
+      },
+      {
+        key: "paperBg",
+        label: "Warna Kertas Grid Vintage",
+        swatches: ["#EFE7D6", "#F7F1E5", "#E8E2D5", "#FFFDF8"]
+      }
+    ],
+    scenes: [
+      { id: "rc1", code: "CH-01", label: "Vinyl Sleeve", timeSec: 0, description: "Piringan hitam keluar dari sleeve burgundy + VU meter & Walkman" },
+      { id: "rc2", code: "CH-02", label: "35mm Slide", timeSec: 3.3, description: 'Lirik "Kok masih..." & kartu slide film 35mm dengan klip kertas' },
+      { id: "rc3", code: "CH-03", label: "Grid & 10/10", timeSec: 9.3, description: "Kaset C-60 3D flip + stempel 10/10 RATED di atas kertas sobek" },
+      { id: "rc4", code: "CH-04", label: "Red Thread", timeSec: 16, description: "Benang merah menyusuri kata kunci & garis bawah ganda" },
+      { id: "rc5", code: "CH-05", label: "Polaroid Burst", timeSec: 19.2, description: "Tiga polaroid muncul beruntun mengikuti ketukan beat" },
+      { id: "rc6", code: "CH-06", label: 'Tape "ber-temu"', timeSec: 23.5, description: 'Selotip kertas menyatukan dua foto menjadi "bertemu"' },
+      { id: "rc7", code: "CH-07", label: "Full Week Cal", timeSec: 26, description: "Kalender 7 hari & stempel FULL WEEK dengan coretan hati" },
+      { id: "rc8", code: "CH-08", label: "Outro Vinyl", timeSec: 27.3, description: "Penutup piringan hitam & kartu arsip @watermark" }
+    ],
+    renderPresets: [
+      { id: "1080x1080", label: "1:1 Square HD", resolution: "1080 \xD7 1080", fpsLabel: "60 FPS \xB7 High Bitrate", badge: "REKOMENDASI" },
+      { id: "1620x1620", label: "1:1 Master 1.5K", resolution: "1620 \xD7 1620", fpsLabel: "60 FPS \xB7 Ultra Crisp", badge: "PRO" },
+      { id: "draft540", label: "Fast Draft 540\xD7540", resolution: "540 \xD7 540", fpsLabel: "60 FPS \xB7 Render Kilat", badge: "HEMAT WAKTU" }
+    ],
+    defaults: {
+      media: {
+        photo1: "/samples/retro-cassette/tpl_01.jpg",
+        photo2: "/samples/retro-cassette/tpl_02.jpg",
+        photo3: "/samples/retro-cassette/tpl_03.jpg",
+        photo4: "/samples/retro-cassette/tpl_04.jpg",
+        photo5: "/samples/retro-cassette/tpl_05.jpg",
+        photo6: "/samples/retro-cassette/tpl_06.jpg",
+        photo7: "/samples/retro-cassette/tpl_07.jpg",
+        photo8: "/samples/retro-cassette/tpl_08.jpg"
+      },
+      crops: {},
+      stickerMasks: {},
+      texts: {
+        watermarkTag: "@nishiro.studio"
+      },
+      colors: {
+        accentColor: "#8E1A2A",
+        paperBg: "#EFE7D6"
+      },
+      audioUrl: "/samples/audio/kok-masih-rindu-30s.mp3",
+      audioFileName: "kok-masih-rindu-30s.mp3 (Bawaan)",
+      audioStartSec: 0,
+      renderPresetId: "1080x1080",
+      selectedAspect: "1:1",
+      stickerMode: "rounded",
+      stickerFraming: "upper",
+      calendarDay: 7
     }
   }
 };
@@ -1178,12 +1276,12 @@ function normalizePresetPayload(input) {
     Math.min(180, Number(input.durationSec ?? builtIn?.durationSec ?? 20))
   );
   const fps = Math.max(24, Math.min(60, Number(input.fps ?? builtIn?.fps ?? 60)));
-  const aspectRatio = input.aspectRatio === "4:5" || input.aspectRatio === "16:9" || input.aspectRatio === "9:16" ? input.aspectRatio : builtIn?.aspectRatio ?? "9:16";
+  const aspectRatio = input.aspectRatio === "4:5" || input.aspectRatio === "16:9" || input.aspectRatio === "1:1" || input.aspectRatio === "9:16" ? input.aspectRatio : builtIn?.aspectRatio ?? "9:16";
   const aspectLabel = String(
-    input.aspectLabel || builtIn?.aspectLabel || (aspectRatio === "4:5" ? "4:5 Feed" : aspectRatio === "16:9" ? "16:9 Landscape" : "9:16 TikTok")
+    input.aspectLabel || builtIn?.aspectLabel || (aspectRatio === "4:5" ? "4:5 Feed" : aspectRatio === "16:9" ? "16:9 Landscape" : aspectRatio === "1:1" ? "1:1 Square" : "9:16 TikTok")
   ).trim();
   const defaultW = aspectRatio === "16:9" ? 1920 : 1080;
-  const defaultH = aspectRatio === "4:5" ? 1350 : aspectRatio === "16:9" ? 1080 : 1920;
+  const defaultH = aspectRatio === "4:5" ? 1350 : aspectRatio === "16:9" || aspectRatio === "1:1" ? 1080 : 1920;
   const width = Number(input.width ?? builtIn?.width ?? defaultW);
   const height = Number(input.height ?? builtIn?.height ?? defaultH);
   const price = Math.max(1e3, Math.round(Number(input.price)));
@@ -2906,7 +3004,8 @@ var REMOTION_SLUGS = /* @__PURE__ */ new Set([
   "teh-hijau-edit",
   "her-paper-editorial",
   "her-minimalist-sky",
-  "her-wrapped-birthday"
+  "her-wrapped-birthday",
+  "retro-cassette-1x1"
 ]);
 var bundlePromise = null;
 var stillLock = Promise.resolve();
@@ -3055,6 +3154,23 @@ function buildRemotionProps(slug, config, originOverride = API_LOCAL_ORIGIN) {
       photo07: pickMedia("photo07"),
       photo08: pickMedia("photo08"),
       photo09: pickMedia("photo09"),
+      ...customAudio ? { audioUrl: customAudio } : {}
+    };
+  }
+  if (slug === "retro-cassette-1x1") {
+    const customAudio = config.audioUrl && /^https?:\/\//i.test(config.audioUrl) ? config.audioUrl : config.audioUrl && config.audioUrl.startsWith("/storage/") ? resolveMediaUrlForRemotion(config.audioUrl, originOverride) : void 0;
+    return {
+      photo1: pickMedia("photo1"),
+      photo2: pickMedia("photo2"),
+      photo3: pickMedia("photo3"),
+      photo4: pickMedia("photo4"),
+      photo5: pickMedia("photo5"),
+      photo6: pickMedia("photo6"),
+      photo7: pickMedia("photo7"),
+      photo8: pickMedia("photo8"),
+      accentColor: config.colors.accentColor ?? defColors.accentColor ?? "#8E1A2A",
+      paperBg: config.colors.paperBg ?? defColors.paperBg ?? "#EFE7D6",
+      watermarkTag: config.texts.watermarkTag ?? defTexts.watermarkTag ?? "@nishiro.studio",
       ...customAudio ? { audioUrl: customAudio } : {}
     };
   }
@@ -3252,7 +3368,7 @@ async function executeRemotionJob(jobRow) {
   const propsObj = buildRemotionProps(slug, config);
   const propsFile = path4.join(TMP_STORAGE_DIR, `render_props_${jobId}.json`);
   fs3.writeFileSync(propsFile, JSON.stringify(propsObj), "utf8");
-  const scale = testClip || renderPresetId === "draft540" ? "0.5" : renderPresetId === "2k60" ? "1.3333" : "1";
+  const scale = testClip || renderPresetId === "draft540" ? "0.5" : renderPresetId === "1620x1620" ? "1.5" : renderPresetId === "2k60" ? "1.3333" : "1";
   const crf = renderPresetId === "draft540" || testClip ? "23" : "18";
   const maxFrame = testClip ? Math.min(offer.totalFrames - 1, 299) : offer.totalFrames - 1;
   const targetTotalFrames = maxFrame + 1;
@@ -3385,7 +3501,7 @@ async function executeFfmpegSlideshowJob(jobRow) {
     throw new Error("Tidak ada file gambar valid ditemukan untuk dirender.");
   }
   let outW = 1080;
-  let outH = 1350;
+  let outH = offer.aspectRatio === "1:1" ? 1080 : 1350;
   if (slug === "rekap-tahun-dual") {
     const isLand = config.selectedAspect === "16:9" || renderPresetId.startsWith("16:9");
     outW = isLand ? 1280 : 720;
@@ -3395,7 +3511,7 @@ async function executeFfmpegSlideshowJob(jobRow) {
     outH = 1350;
   } else if (renderPresetId === "draft540") {
     outW = 540;
-    outH = 675;
+    outH = offer.aspectRatio === "1:1" ? 540 : 675;
   }
   const totalSec = testClip ? 5 : Math.min(20, offer.durationSec);
   const perSlide = Math.max(1.2, Number((totalSec / diskImages.length).toFixed(2)));
@@ -4025,11 +4141,12 @@ async function dispatchGithubActionsRender(params) {
     return;
   }
   const isHerPaper = slug === "her-paper-editorial" || remotionId === "HerPaperPreset";
-  const compositionId = isHerPaper ? "HerPaperPreset" : "TehHijauEdit";
-  const targetSlug = isHerPaper ? "her-paper-editorial" : "teh-hijau-edit";
+  const isRetroCassette = slug === "retro-cassette-1x1" || remotionId === "RetroCassetteEdit";
+  const compositionId = isHerPaper ? "HerPaperPreset" : isRetroCassette ? "RetroCassetteEdit" : "TehHijauEdit";
+  const targetSlug = isHerPaper ? "her-paper-editorial" : isRetroCassette ? "retro-cassette-1x1" : "teh-hijau-edit";
   const props = buildPropsFn(targetSlug, config, PUBLIC_API_ORIGIN);
   const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, "")}/api/cloud/webhook/render-complete`;
-  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : 150;
+  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : isRetroCassette ? 240 : 150;
   await updateCloudRenderJob(jobId, {
     status: "rendering",
     progress: 12,

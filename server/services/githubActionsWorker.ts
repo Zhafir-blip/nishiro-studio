@@ -40,11 +40,20 @@ export async function dispatchGithubActionsRender(params: {
   }
 
   const isHerPaper = slug === 'her-paper-editorial' || remotionId === 'HerPaperPreset';
-  const compositionId = isHerPaper ? 'HerPaperPreset' : 'TehHijauEdit';
-  const targetSlug = isHerPaper ? 'her-paper-editorial' : 'teh-hijau-edit';
+  const isRetroCassette = slug === 'retro-cassette-1x1' || remotionId === 'RetroCassetteEdit';
+  const compositionId = isHerPaper
+    ? 'HerPaperPreset'
+    : isRetroCassette
+      ? 'RetroCassetteEdit'
+      : 'TehHijauEdit';
+  const targetSlug = isHerPaper
+    ? 'her-paper-editorial'
+    : isRetroCassette
+      ? 'retro-cassette-1x1'
+      : 'teh-hijau-edit';
   const props = buildPropsFn(targetSlug, config, PUBLIC_API_ORIGIN);
   const webhookUrl = `${PUBLIC_API_ORIGIN.replace(/\/+$/, '')}/api/cloud/webhook/render-complete`;
-  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : 150;
+  const estTotalSec = testClip ? 80 : isHerPaper ? 420 : isRetroCassette ? 240 : 150;
 
   await updateCloudRenderJob(jobId, {
     status: 'rendering',

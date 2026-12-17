@@ -123,8 +123,26 @@ export const PresetDetailView: React.FC<PresetDetailViewProps> = ({
             <span>{offer.aspectLabel}</span>
           </div>
 
-          <div className="mx-auto max-w-[300px] overflow-hidden rounded-xl border-2 border-[#262A24] bg-black">
-            <div className="relative aspect-[9/16] w-full">
+          <div
+            className={`mx-auto overflow-hidden rounded-xl border-2 border-[#262A24] bg-black ${
+              offer.aspectRatio === '16:9'
+                ? 'max-w-full'
+                : offer.aspectRatio === '1:1'
+                  ? 'max-w-[360px]'
+                  : 'max-w-[300px]'
+            }`}
+          >
+            <div
+              className={`relative w-full ${
+                offer.aspectRatio === '16:9'
+                  ? 'aspect-video'
+                  : offer.aspectRatio === '4:5'
+                    ? 'aspect-[4/5]'
+                    : offer.aspectRatio === '1:1'
+                      ? 'aspect-square'
+                      : 'aspect-[9/16]'
+              }`}
+            >
               <video
                 ref={videoRef}
                 src={offer.previewVideo}

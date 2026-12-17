@@ -1,4 +1,4 @@
-export type AspectRatioKey = '9:16' | '4:5' | '16:9';
+export type AspectRatioKey = '9:16' | '4:5' | '16:9' | '1:1';
 
 export type ProductType = 'cloud_editor' | 'digital_file';
 

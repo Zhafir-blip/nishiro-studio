@@ -123,18 +123,28 @@ export function normalizePresetPayload(
   const fps = Math.max(24, Math.min(60, Number(input.fps ?? builtIn?.fps ?? 60)));
 
   const aspectRatio: AspectRatioKey =
-    input.aspectRatio === '4:5' || input.aspectRatio === '16:9' || input.aspectRatio === '9:16'
+    input.aspectRatio === '4:5' ||
+    input.aspectRatio === '16:9' ||
+    input.aspectRatio === '1:1' ||
+    input.aspectRatio === '9:16'
       ? input.aspectRatio
       : builtIn?.aspectRatio ?? '9:16';
 
   const aspectLabel = String(
     input.aspectLabel ||
       builtIn?.aspectLabel ||
-      (aspectRatio === '4:5' ? '4:5 Feed' : aspectRatio === '16:9' ? '16:9 Landscape' : '9:16 TikTok')
+      (aspectRatio === '4:5'
+        ? '4:5 Feed'
+        : aspectRatio === '16:9'
+          ? '16:9 Landscape'
+          : aspectRatio === '1:1'
+            ? '1:1 Square'
+            : '9:16 TikTok')
   ).trim();
 
   const defaultW = aspectRatio === '16:9' ? 1920 : 1080;
-  const defaultH = aspectRatio === '4:5' ? 1350 : aspectRatio === '16:9' ? 1080 : 1920;
+  const defaultH =
+    aspectRatio === '4:5' ? 1350 : aspectRatio === '16:9' || aspectRatio === '1:1' ? 1080 : 1920;
   const width = Number(input.width ?? builtIn?.width ?? defaultW);
   const height = Number(input.height ?? builtIn?.height ?? defaultH);
 

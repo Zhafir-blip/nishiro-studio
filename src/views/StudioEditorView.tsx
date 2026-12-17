@@ -310,6 +310,8 @@ export const StudioEditorView: React.FC<StudioEditorViewProps> = ({
       ? 'aspect-video max-w-full'
       : aspectKey === '4:5'
       ? 'aspect-[4/5] max-w-[300px]'
+      : aspectKey === '1:1'
+      ? 'aspect-square max-w-[340px]'
       : 'aspect-[9/16] max-w-[270px]';
 
   const handleSeek = (sec: number) => {

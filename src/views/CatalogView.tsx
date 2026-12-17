@@ -26,7 +26,7 @@ interface CatalogViewProps {
   onAddToCart: (slug: string) => void;
 }
 
-type FilterKey = 'all' | '9:16' | '4:5' | 'dual' | 'sticker';
+type FilterKey = 'all' | '9:16' | '1:1' | '4:5' | 'dual' | 'sticker';
 
 const CatalogCard: React.FC<{
   offer: TemplateOffer;
@@ -285,6 +285,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const filtered = useMemo(() => {
     return activeCatalog.filter((item) => {
       if (filter === '9:16' && item.aspectRatio !== '9:16') return false;
+      if (filter === '1:1' && item.aspectRatio !== '1:1') return false;
       if (filter === '4:5' && item.aspectRatio !== '4:5') return false;
       if (filter === 'dual' && !item.dualAspect) return false;
       if (filter === 'sticker' && !item.hasStickerAI) return false;
@@ -301,6 +302,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const filterTabs: { key: FilterKey; label: string }[] = [
     { key: 'all', label: 'Semua Preset' },
     { key: '9:16', label: '9:16 TikTok' },
+    { key: '1:1', label: '1:1 Square' },
     { key: '4:5', label: '4:5 Feed' },
     { key: 'dual', label: 'Dual 9:16 & 16:9' },
     { key: 'sticker', label: 'Stiker AI' },

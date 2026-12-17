@@ -419,6 +419,218 @@ export const LivePreviewStage: React.FC<LivePreviewStageProps> = ({
     }
 
     // Default / Rekap 2026 Dual Deck
+    if (offer.slug === 'retro-cassette-1x1') {
+      const accent = config.colors.accentColor || '#8E1A2A';
+      const paper = config.colors.paperBg || '#EFE7D6';
+      const watermark = config.texts.watermarkTag || '@nishiro.studio';
+      const code = activeScene?.code ?? 'CH-01';
+
+      const sceneBadge =
+        code === 'CH-01'
+          ? 'VINYL + VU METER'
+          : code === 'CH-02'
+            ? '35MM SLIDE FILM'
+            : code === 'CH-03'
+              ? 'C-60 FLIP · 10/10 RATED'
+              : code === 'CH-04'
+                ? 'RED THREAD PATH'
+                : code === 'CH-05'
+                  ? 'POLAROID BURST'
+                  : code === 'CH-06'
+                    ? 'TAPE · BERTEMU'
+                    : code === 'CH-07'
+                      ? 'FULL WEEK CALENDAR'
+                      : 'OUTRO VINYL ARCHIVE';
+
+      return (
+        <div
+          className="relative flex h-full w-full flex-col justify-between overflow-hidden p-4 text-[#23201E]"
+          style={{
+            backgroundColor: paper,
+            backgroundImage:
+              'linear-gradient(to right, rgba(142,26,42,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(142,26,42,0.08) 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+          }}
+        >
+          {/* Header strip */}
+          <div className="flex items-center justify-between font-mono-tech text-[10px]">
+            <span
+              className="rounded px-2 py-0.5 font-bold text-white"
+              style={{ backgroundColor: accent }}
+            >
+              {code} · {sceneBadge}
+            </span>
+            <span className="font-bold text-[#23201E]/75">{watermark}</span>
+          </div>
+
+          {/* Scene-aware center */}
+          {code === 'CH-01' && (
+            <div className="my-auto flex items-center justify-center gap-3">
+              <div
+                className="relative flex h-32 w-32 items-center justify-center rounded-lg border-2 border-[#23201E]/20 p-3 shadow-lg"
+                style={{ backgroundColor: accent }}
+              >
+                <div className="text-center text-[#F6EFE2]">
+                  <p className="font-mono-tech text-[8px] tracking-widest opacity-80">SIDE A · 60 FPS</p>
+                  <p className="font-display text-sm italic font-bold leading-tight mt-1">
+                    Kok Masih Rindu?
+                  </p>
+                </div>
+              </div>
+              <div className="relative h-28 w-28 rounded-full bg-[#181716] border-4 border-[#2b2927] shadow-xl flex items-center justify-center">
+                <div
+                  className="h-10 w-10 rounded-full border-2 border-white/40 flex items-center justify-center"
+                  style={{ backgroundColor: accent }}
+                >
+                  <div className="h-2.5 w-2.5 rounded-full bg-[#EFE7D6]" />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {code === 'CH-02' && (
+            <div className="my-auto flex flex-col items-center gap-2.5">
+              <div className="relative rounded-md border-2 border-[#23201E]/20 bg-[#FAF6EE] p-2 pb-4 shadow-md -rotate-2">
+                <div className="mb-1 flex items-center justify-between font-mono-tech text-[8px] text-[#666]">
+                  <span>35MM SLIDE FILM</span>
+                  <span>01A</span>
+                </div>
+                <img
+                  src={getSlotSrc('photo1', firstImg)}
+                  alt=""
+                  className="h-28 w-28 rounded-sm object-cover"
+                />
+              </div>
+              <p className="font-display text-lg italic font-bold" style={{ color: accent }}>
+                “Kok masih...”
+              </p>
+            </div>
+          )}
+
+          {code === 'CH-03' && (
+            <div className="my-auto flex items-center justify-center gap-3">
+              <div
+                className="relative w-32 rounded-lg border-2 border-[#23201E] p-2.5 text-[#F6EFE2] shadow-md -rotate-3"
+                style={{ backgroundColor: accent }}
+              >
+                <div className="rounded bg-[#FAF6EE] px-2 py-1 text-[#23201E] font-mono-tech text-[9px] font-bold flex justify-between">
+                  <span>C-60</span>
+                  <span>NR</span>
+                </div>
+                <div className="mt-2 flex justify-center gap-4">
+                  <span className="h-4 w-4 rounded-full bg-[#181716] border-2 border-[#EFE7D6]" />
+                  <span className="h-4 w-4 rounded-full bg-[#181716] border-2 border-[#EFE7D6]" />
+                </div>
+              </div>
+              <div className="relative rounded bg-white p-1.5 pb-4 shadow-lg rotate-3">
+                <img
+                  src={getSlotSrc('photo2', secondImg)}
+                  alt=""
+                  className="h-24 w-24 object-cover"
+                />
+                <span
+                  className="absolute -right-2 -top-2 rounded border-2 px-1.5 py-0.5 font-mono-tech text-[9px] font-extrabold bg-white/90"
+                  style={{ borderColor: accent, color: accent }}
+                >
+                  10/10 RATED
+                </span>
+              </div>
+            </div>
+          )}
+
+          {code === 'CH-04' && (
+            <div className="my-auto flex flex-col items-center justify-center gap-2 text-center">
+              <p className="font-display text-xl italic font-bold leading-snug text-[#23201E]">
+                “...setiap sudut kota
+                <br />
+                masih menyimpan <span style={{ color: accent, textDecoration: 'underline' }}>jejakmu</span>”
+              </p>
+              <div className="h-0.5 w-36 rounded-full" style={{ backgroundColor: accent }} />
+              <p className="font-mono-tech text-[10px] text-[#585A60]">RED THREAD LYRIC TRACK</p>
+            </div>
+          )}
+
+          {code === 'CH-05' && (
+            <div className="my-auto grid grid-cols-3 gap-2">
+              {(['photo3', 'photo4', 'photo5'] as const).map((k, idx) => (
+                <div
+                  key={k}
+                  className={`rounded bg-white p-1 pb-3 shadow-md ${
+                    idx === 0 ? '-rotate-3' : idx === 1 ? 'rotate-2 translate-y-1' : '-rotate-1'
+                  }`}
+                >
+                  <img
+                    src={getSlotSrc(k, mediaValues[(idx + 2) % Math.max(1, mediaValues.length)] ?? firstImg)}
+                    alt=""
+                    className="aspect-square w-full object-cover"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {code === 'CH-06' && (
+            <div className="my-auto flex flex-col items-center gap-2">
+              <div className="relative flex items-center gap-2">
+                <div className="rounded bg-white p-1 pb-3 shadow-md -rotate-3">
+                  <img src={getSlotSrc('photo6', secondImg)} alt="" className="h-24 w-24 object-cover" />
+                </div>
+                <div className="rounded bg-white p-1 pb-3 shadow-md rotate-3">
+                  <img src={getSlotSrc('photo7', thirdImg)} alt="" className="h-24 w-24 object-cover" />
+                </div>
+                <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-[#E6D4AA]/90 px-2.5 py-0.5 font-mono-tech text-[10px] font-bold text-[#23201E] shadow -rotate-6">
+                  ber + temu
+                </span>
+              </div>
+            </div>
+          )}
+
+          {(code === 'CH-07' || code === 'CH-08') && (
+            <div className="my-auto flex items-center justify-center gap-3">
+              <div className="rounded-lg border border-[#23201E]/25 bg-white p-2.5 shadow-md">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="font-mono-tech text-[9px] font-bold">WEEK 01</span>
+                  <span
+                    className="rounded border px-1 font-mono-tech text-[8px] font-bold"
+                    style={{ borderColor: accent, color: accent }}
+                  >
+                    FULL WEEK
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1 font-mono-tech text-[9px]">
+                  {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                    <span
+                      key={d}
+                      className={`flex h-5 w-5 items-center justify-center rounded-full ${
+                        d === 7 ? 'font-bold text-white' : 'text-[#23201E]'
+                      }`}
+                      style={d === 7 ? { backgroundColor: accent } : undefined}
+                    >
+                      {d}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded bg-white p-1.5 pb-4 shadow-md rotate-2">
+                <img
+                  src={getSlotSrc('photo8', thirdImg)}
+                  alt=""
+                  className="h-20 w-20 object-cover"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Footer strip */}
+          <div className="flex items-center justify-between font-mono-tech text-[9px] text-[#23201E]/70">
+            <span>1:1 SQUARE · 1080×1080</span>
+            <span>60 FPS · 8 FOTO</span>
+          </div>
+        </div>
+      );
+    }
+
+    // Default / Rekap 2026 Dual Deck
     const accent = config.colors.accentColor || '#FF4D00';
     const title = config.texts.recapTitle || 'REKAP 2026';
     const sub = config.texts.recapSub || 'DIRANGKUM OLEH STUDIO KAMU';
