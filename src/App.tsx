@@ -2,9 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { HARDWARE_SPRING } from './components/ui/MotionPrimitives';
-import { applyStoreSettings, BRAND_CONFIG } from './config/brand';
+import {
+  applyStoreSettings,
+  BRAND_CONFIG,
+  DEFAULT_STORE_SETTINGS,
+  type StoreSettings,
+} from './config/brand';
 import { getOfferBySlug } from './data/catalog';
 import { api } from './services/api';
+import {
+  AnnouncementBanner,
+  AnnouncementPopup,
+  getAnnouncementSignature,
+} from './components/ui/AnnouncementOverlay';
 import { Navbar } from './components/ui/Navbar';
 import { Footer } from './components/ui/Footer';
 import { AuthModal } from './components/ui/AuthModal';
@@ -28,6 +38,30 @@ import type {
 const CART_STORAGE_KEY = 'nishiro_cart_v1';
 const CATALOG_CACHE_KEY = 'nishiro_catalog_cache_v1';
 const SOLD_CACHE_KEY = 'nishiro_sold_cache_v1';
+const SETTINGS_CACHE_KEY = 'nishiro_settings_cache_v1';
+const NOTICE_SEEN_KEY = 'nishiro_notice_seen_v1';
+const BANNER_DISMISSED_KEY = 'nishiro_banner_dismissed_v1';
+
+function loadCachedSettings(): StoreSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
+    if (!raw) return DEFAULT_STORE_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<StoreSettings>;
+    const merged = { ...DEFAULT_STORE_SETTINGS, ...parsed };
+    applyStoreSettings(merged);
+    return merged;
+  } catch {
+    return DEFAULT_STORE_SETTINGS;
+  }
+}
+
+function saveCachedSettings(settings: StoreSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
 
 function loadCachedCatalog(): TemplateOffer[] | null {
   try {
@@ -89,7 +123,16 @@ export function App() {
   const [catalogLoading, setCatalogLoading] = useState<boolean>(() => loadCachedCatalog() === null);
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [healthChecked, setHealthChecked] = useState(false);
-  const [, setSettingsVersion] = useState(0);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => loadCachedSettings());
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [announcementPopupOpen, setAnnouncementPopupOpen] = useState(false);
+  const [bannerDismissedSig, setBannerDismissedSig] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(BANNER_DISMISSED_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
 
   const [authOpen, setAuthOpen] = useState(false);
   const [qrisRequest, setQrisRequest] = useState<QrisCheckoutRequest | null>(null);
@@ -144,9 +187,12 @@ export function App() {
     }
 
     if (cfgRes.status === 'fulfilled' && cfgRes.value?.settings) {
-      applyStoreSettings(cfgRes.value.settings);
-      setSettingsVersion((v) => v + 1);
+      const merged = { ...DEFAULT_STORE_SETTINGS, ...cfgRes.value.settings };
+      applyStoreSettings(merged);
+      setStoreSettings(merged);
+      saveCachedSettings(merged);
     }
+    setSettingsLoaded(true);
 
     if (catRes.status === 'fulfilled' && Array.isArray(catRes.value.presets)) {
       setCatalog(catRes.value.presets);
@@ -292,6 +338,72 @@ export function App() {
     );
   }, []);
 
+  const announcementSig = getAnnouncementSignature(storeSettings);
+
+  // Auto-open Welcome Announcement Popup once per unique notice signature (skip on #admin)
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    if (hash.startsWith('#admin')) return;
+    if (!storeSettings.announcementEnabled) return;
+    if (storeSettings.announcementMode !== 'popup' && storeSettings.announcementMode !== 'both') {
+      return;
+    }
+    try {
+      const seen = localStorage.getItem(NOTICE_SEEN_KEY);
+      if (seen === announcementSig) return;
+    } catch {
+      // ignore storage errors
+    }
+    const timer = window.setTimeout(() => {
+      setAnnouncementPopupOpen(true);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    settingsLoaded,
+    hash,
+    storeSettings.announcementEnabled,
+    storeSettings.announcementMode,
+    announcementSig,
+  ]);
+
+  const handleCloseAnnouncementPopup = useCallback(() => {
+    setAnnouncementPopupOpen(false);
+    try {
+      localStorage.setItem(NOTICE_SEEN_KEY, announcementSig);
+    } catch {
+      // ignore
+    }
+  }, [announcementSig]);
+
+  const handleDismissBanner = useCallback(() => {
+    setBannerDismissedSig(announcementSig);
+    try {
+      sessionStorage.setItem(BANNER_DISMISSED_KEY, announcementSig);
+    } catch {
+      // ignore
+    }
+  }, [announcementSig]);
+
+  const handleClickBanner = () => {
+    if (storeSettings.announcementMode === 'banner' && storeSettings.announcementCtaHref.trim()) {
+      const href = storeSettings.announcementCtaHref.trim();
+      if (href.startsWith('#')) {
+        navigate(href);
+        return;
+      }
+      if (/^https?:\/\//i.test(href)) {
+        window.open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+    }
+    setAnnouncementPopupOpen(true);
+  };
+
+  const showTopBanner =
+    storeSettings.announcementEnabled &&
+    (storeSettings.announcementMode === 'banner' || storeSettings.announcementMode === 'both') &&
+    bannerDismissedSig !== announcementSig;
+
   const renderView = () => {
     if (hash.startsWith('#admin')) {
       return (
@@ -305,6 +417,12 @@ export function App() {
             setCatalog(nextCatalog);
             saveCachedCatalog(nextCatalog);
             setCatalogLoading(false);
+          }}
+          onSettingsUpdated={(nextSettings) => {
+            const merged = { ...DEFAULT_STORE_SETTINGS, ...nextSettings };
+            applyStoreSettings(merged);
+            setStoreSettings(merged);
+            saveCachedSettings(merged);
           }}
         />
       );
@@ -424,6 +542,13 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen flex flex-col">
+        <AnnouncementBanner
+          settings={storeSettings}
+          visible={showTopBanner}
+          onClickBanner={handleClickBanner}
+          onDismiss={handleDismissBanner}
+        />
+
         <Navbar
           activeHash={hash}
           cartCount={cart.length}
@@ -470,6 +595,13 @@ export function App() {
         />
 
         <QrisModal request={qrisRequest} onClose={() => setQrisRequest(null)} />
+
+        <AnnouncementPopup
+          settings={storeSettings}
+          open={announcementPopupOpen}
+          onClose={handleCloseAnnouncementPopup}
+          onNavigate={navigate}
+        />
 
         <AnimatePresence>
           {toast && (

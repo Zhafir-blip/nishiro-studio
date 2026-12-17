@@ -7,9 +7,11 @@ import {
   Cpu,
   Download,
   Edit3,
+  Eye,
   Film,
   HardDrive,
   Image as ImageIcon,
+  Megaphone,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -22,7 +24,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { applyStoreSettings, BRAND_CONFIG, formatRupiah, type StoreSettings } from '../config/brand';
+import {
+  applyStoreSettings,
+  DEFAULT_STORE_SETTINGS,
+  formatRupiah,
+  type AnnouncementMode,
+  type AnnouncementTone,
+  type StoreSettings,
+} from '../config/brand';
+import { AnnouncementPopup } from '../components/ui/AnnouncementOverlay';
 import { api, type AdminOverviewResponse, type SoldBreakdownMap } from '../services/api';
 import type { AspectRatioKey, ProductType, TemplateOffer } from '../types/preset';
 
@@ -30,6 +40,7 @@ interface AdminViewProps {
   onShowToast: (msg: string) => void;
   onRefreshGlobal: () => void;
   onCatalogUpdated?: (presets: TemplateOffer[]) => void;
+  onSettingsUpdated?: (settings: StoreSettings) => void;
 }
 
 interface PresetFormState {
@@ -116,6 +127,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onShowToast,
   onRefreshGlobal,
   onCatalogUpdated,
+  onSettingsUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'presets' | 'settings'>('overview');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
@@ -136,17 +148,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [txFilter, setTxFilter] = useState<'all' | 'pending' | 'lunas'>('all');
   const [txSearch, setTxSearch] = useState('');
   const [highlightSlug, setHighlightSlug] = useState<string | null>(null);
-  const [storeForm, setStoreForm] = useState<StoreSettings>({
-    storeName: BRAND_CONFIG.name,
-    tagline: BRAND_CONFIG.tagline,
-    whatsappNumber: BRAND_CONFIG.whatsappNumber,
-    whatsappDefaultMessage: BRAND_CONFIG.whatsappDefaultMessage,
-    promoCode: BRAND_CONFIG.promoCode,
-    promoDiscount: BRAND_CONFIG.promoDiscount,
-    promoMinSpend: BRAND_CONFIG.promoMinSpend,
-    topUpQuotaAmount: BRAND_CONFIG.topUpQuotaAmount,
-    topUpQuotaPrice: BRAND_CONFIG.topUpQuotaPrice,
-  });
+  const [storeForm, setStoreForm] = useState<StoreSettings>(() => ({ ...DEFAULT_STORE_SETTINGS }));
+  const [previewNoticeOpen, setPreviewNoticeOpen] = useState(false);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const openCreatePresetModal = () => {
@@ -200,8 +203,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (presetsRes.soldBreakdown) setSoldBreakdown(presetsRes.soldBreakdown);
       setStorageMode(presetsRes.storageMode);
       if (settingsRes?.settings) {
-        setStoreForm(settingsRes.settings);
-        applyStoreSettings(settingsRes.settings);
+        const merged = { ...DEFAULT_STORE_SETTINGS, ...settingsRes.settings };
+        setStoreForm(merged);
+        applyStoreSettings(merged);
+        onSettingsUpdated?.(merged);
       }
       onCatalogUpdated?.(presetsRes.presets);
     } catch (err) {
@@ -266,10 +271,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSavingSettings(true);
     try {
       const res = await api.admin.saveSettings(storeForm);
-      setStoreForm(res.settings);
-      applyStoreSettings(res.settings);
+      const merged = { ...DEFAULT_STORE_SETTINGS, ...res.settings };
+      setStoreForm(merged);
+      applyStoreSettings(merged);
+      onSettingsUpdated?.(merged);
       onRefreshGlobal();
-      onShowToast('Pengaturan toko berhasil disimpan permanen!');
+      onShowToast('Pengaturan toko & pemberitahuan berhasil disimpan permanen!');
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan toko.');
     } finally {
@@ -1020,16 +1027,188 @@ export const AdminView: React.FC<AdminViewProps> = ({
       })()}
 
       {data && activeTab === 'settings' && (
-        <form onSubmit={handleSaveStoreSettings} className="module-panel p-5 sm:p-6 space-y-5 max-w-3xl">
-          <div className="border-b border-[#C6C6BE] pb-3">
-            <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase text-[#FF4D00]">
-              <Settings className="h-3.5 w-3.5" />
-              <span>PENGATURAN TOKO // TERSIMPAN PERMANEN DI SUPABASE</span>
+        <form onSubmit={handleSaveStoreSettings} className="space-y-6 max-w-4xl">
+          {/* Announcement Banner & Welcome Popup Settings */}
+          <div className="module-panel p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C6C6BE] pb-3.5">
+              <div>
+                <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase text-[#FF4D00]">
+                  <Megaphone className="h-3.5 w-3.5" />
+                  <span>BANNER &amp; POPUP PEMBERITAHUAN MASUK</span>
+                </div>
+                <h2 className="font-display text-lg font-bold text-[#18191B]">
+                  Pengumuman Pengunjung (Bisa ON/OFF &amp; Edit Kapan Saja)
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewNoticeOpen(true)}
+                  className="keycap px-3 py-2 text-xs font-bold"
+                >
+                  <Eye className="h-3.5 w-3.5 text-[#2E6BE6]" />
+                  <span>Tes Pratinjau Popup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStoreForm((p) => ({ ...p, announcementEnabled: !p.announcementEnabled }))
+                  }
+                  className={`rounded-lg px-3.5 py-2 font-mono-tech text-xs font-bold cursor-pointer transition ${
+                    storeForm.announcementEnabled
+                      ? 'bg-[#00A859] text-white shadow'
+                      : 'bg-[#DCDCD4] text-[#585A60] border border-[#b4b4ab]'
+                  }`}
+                >
+                  {storeForm.announcementEnabled ? 'AKTIF (ON) ✓' : 'NONAKTIF (OFF)'}
+                </button>
+              </div>
             </div>
-            <h2 className="font-display text-lg font-bold text-[#18191B]">
-              Atur WhatsApp Admin, Kode Promo &amp; Identitas Toko
-            </h2>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Mode Tampilan
+                </label>
+                <select
+                  value={storeForm.announcementMode}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({
+                      ...p,
+                      announcementMode: e.target.value as AnnouncementMode,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+                >
+                  <option value="both">Banner Atas + Popup Masuk (Rekomendasi)</option>
+                  <option value="banner">Banner Atas Saja</option>
+                  <option value="popup">Popup Masuk Saja</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Warna Tema Banner &amp; Popup
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'orange', label: 'Oranye', dot: 'bg-[#FF4D00]' },
+                      { id: 'blue', label: 'Biru', dot: 'bg-[#2E6BE6]' },
+                      { id: 'green', label: 'Hijau', dot: 'bg-[#00A859]' },
+                      { id: 'red', label: 'Merah', dot: 'bg-[#D63329]' },
+                    ] as { id: AnnouncementTone; label: string; dot: string }[]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setStoreForm((p) => ({ ...p, announcementTone: t.id }))}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-[11px] font-bold cursor-pointer ${
+                        storeForm.announcementTone === t.id
+                          ? 'border-[#18191B] bg-[#18191B] text-[#F4F4F0]'
+                          : 'border-[#b4b4ab] bg-white text-[#585A60] hover:text-[#18191B]'
+                      }`}
+                    >
+                      <span className={`h-2 w-2 rounded-full ${t.dot}`} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Teks Banner Atas (1 baris singkat, bisa diklik user untuk buka detail)
+                </label>
+                <input
+                  type="text"
+                  value={storeForm.announcementBannerText}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({ ...p, announcementBannerText: e.target.value }))
+                  }
+                  placeholder="🧡 Full server gratis! Maaf kalau render kadang antre..."
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-medium focus:border-[#FF4D00] focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Judul Popup Pemberitahuan Masuk
+                </label>
+                <input
+                  type="text"
+                  value={storeForm.announcementPopupTitle}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({ ...p, announcementPopupTitle: e.target.value }))
+                  }
+                  placeholder="Catatan Kecil Sebelum Mulai 🎬"
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Isi Pesan Popup (Tekan Enter untuk baris / paragraf baru)
+                </label>
+                <textarea
+                  rows={4}
+                  value={storeForm.announcementPopupBody}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({ ...p, announcementPopupBody: e.target.value }))
+                  }
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs leading-relaxed focus:border-[#FF4D00] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Teks Tombol Aksi Popup (Kosong = Tanpa Tombol)
+                </label>
+                <input
+                  type="text"
+                  value={storeForm.announcementCtaLabel}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({ ...p, announcementCtaLabel: e.target.value }))
+                  }
+                  placeholder="Lihat Katalog Preset ↗"
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 text-xs font-semibold focus:border-[#FF4D00] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono-tech text-[10px] font-bold uppercase text-[#585A60] mb-1">
+                  Link Tujuan Tombol (#katalog, #video/..., atau https://...)
+                </label>
+                <input
+                  type="text"
+                  value={storeForm.announcementCtaHref}
+                  onChange={(e) =>
+                    setStoreForm((p) => ({ ...p, announcementCtaHref: e.target.value }))
+                  }
+                  placeholder="#katalog"
+                  className="w-full rounded-lg border border-[#b4b4ab] bg-white px-3 py-2 font-mono-tech text-xs focus:border-[#FF4D00] focus:outline-none"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-[#585A60]">
+              Tips: Pengunjung hanya melihat popup otomatis <strong>1× per versi teks</strong>{' '}
+              supaya tidak mengganggu. Setiap kali kamu ubah kalimat lalu klik Simpan, popup akan
+              otomatis muncul lagi ke pengunjung untuk memberi tahu info terbaru!
+            </p>
           </div>
+
+          {/* Store Identity, WA & Promo Settings */}
+          <div className="module-panel p-5 sm:p-6 space-y-5">
+            <div className="border-b border-[#C6C6BE] pb-3">
+              <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase text-[#FF4D00]">
+                <Settings className="h-3.5 w-3.5" />
+                <span>PENGATURAN TOKO // TERSIMPAN PERMANEN DI SUPABASE</span>
+              </div>
+              <h2 className="font-display text-lg font-bold text-[#18191B]">
+                Atur WhatsApp Admin, Kode Promo &amp; Identitas Toko
+              </h2>
+            </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
@@ -1179,14 +1358,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={savingSettings}
-            className="keycap-primary px-6 py-3 text-xs font-bold"
-          >
-            <Save className="h-4 w-4" />
-            <span>{savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Toko ✓'}</span>
-          </button>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="keycap-primary px-6 py-3 text-xs font-bold"
+            >
+              <Save className="h-4 w-4" />
+              <span>{savingSettings ? 'Menyimpan...' : 'Simpan Semua Pengaturan Toko ✓'}</span>
+            </button>
+          </div>
+
+          <AnnouncementPopup
+            settings={storeForm}
+            open={previewNoticeOpen}
+            onClose={() => setPreviewNoticeOpen(false)}
+            onNavigate={() => setPreviewNoticeOpen(false)}
+          />
         </form>
       )}
 

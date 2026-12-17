@@ -1,4 +1,9 @@
-import { BRAND_CONFIG, type StoreSettings } from '../../src/config/brand';
+import {
+  DEFAULT_STORE_SETTINGS,
+  type AnnouncementMode,
+  type AnnouncementTone,
+  type StoreSettings,
+} from '../../src/config/brand';
 import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from '../config';
 import { db } from '../db';
 import { isSupabaseConfigured } from './catalogStore';
@@ -14,17 +19,7 @@ function supabaseHeaders(extra?: Record<string, string>): Record<string, string>
 }
 
 export function getDefaultStoreSettings(): StoreSettings {
-  return {
-    storeName: BRAND_CONFIG.name,
-    tagline: BRAND_CONFIG.tagline,
-    whatsappNumber: BRAND_CONFIG.whatsappNumber,
-    whatsappDefaultMessage: BRAND_CONFIG.whatsappDefaultMessage,
-    promoCode: BRAND_CONFIG.promoCode,
-    promoDiscount: BRAND_CONFIG.promoDiscount,
-    promoMinSpend: BRAND_CONFIG.promoMinSpend,
-    topUpQuotaAmount: BRAND_CONFIG.topUpQuotaAmount,
-    topUpQuotaPrice: BRAND_CONFIG.topUpQuotaPrice,
-  };
+  return { ...DEFAULT_STORE_SETTINGS };
 }
 
 export function normalizeStoreSettings(input: Partial<StoreSettings>): StoreSettings {
@@ -32,6 +27,17 @@ export function normalizeStoreSettings(input: Partial<StoreSettings>): StoreSett
   const cleanWa = String(input.whatsappNumber ?? def.whatsappNumber)
     .replace(/[^0-9]/g, '')
     .replace(/^0/, '62');
+  const rawMode = input.announcementMode;
+  const announcementMode: AnnouncementMode =
+    rawMode === 'banner' || rawMode === 'popup' || rawMode === 'both'
+      ? rawMode
+      : def.announcementMode;
+  const rawTone = input.announcementTone;
+  const announcementTone: AnnouncementTone =
+    rawTone === 'orange' || rawTone === 'blue' || rawTone === 'green' || rawTone === 'red'
+      ? rawTone
+      : def.announcementTone;
+
   return {
     storeName: String(input.storeName ?? def.storeName).trim() || def.storeName,
     tagline: String(input.tagline ?? def.tagline).trim() || def.tagline,
@@ -53,6 +59,32 @@ export function normalizeStoreSettings(input: Partial<StoreSettings>): StoreSett
       1000,
       Math.round(Number(input.topUpQuotaPrice ?? def.topUpQuotaPrice) || def.topUpQuotaPrice)
     ),
+    announcementEnabled:
+      input.announcementEnabled !== undefined
+        ? Boolean(input.announcementEnabled)
+        : def.announcementEnabled,
+    announcementMode,
+    announcementTone,
+    announcementBannerText:
+      typeof input.announcementBannerText === 'string'
+        ? input.announcementBannerText.trim()
+        : def.announcementBannerText,
+    announcementPopupTitle:
+      typeof input.announcementPopupTitle === 'string'
+        ? input.announcementPopupTitle.trim()
+        : def.announcementPopupTitle,
+    announcementPopupBody:
+      typeof input.announcementPopupBody === 'string'
+        ? input.announcementPopupBody.trim()
+        : def.announcementPopupBody,
+    announcementCtaLabel:
+      typeof input.announcementCtaLabel === 'string'
+        ? input.announcementCtaLabel.trim()
+        : def.announcementCtaLabel,
+    announcementCtaHref:
+      typeof input.announcementCtaHref === 'string'
+        ? input.announcementCtaHref.trim()
+        : def.announcementCtaHref,
   };
 }
 
